@@ -5730,17 +5730,30 @@ const MEMORY_PAGE = 6
           const now = Date.now()
           // The browser mirror keeps a thinner document than the Host does (no
           // gates, no anchor timestamps), so every read here tolerates absence.
-          const sourceGates = source.gates === undefined || source.gates === null ? {} : source.gates
+          // Whatever the panel leaves out has to stay out here too: the mirror must
+          // hold the document the Host is about to build (`emptyProject` in
+          // host/board.js), or the copy briefly shows settings it will not keep.
+          const copySettings = wanted('settings')
+          const sourceGates = copySettings && source.gates !== undefined && source.gates !== null ? source.gates : {}
           const gateReview = sourceGates.review === undefined ? {} : sourceGates.review
           const gateDone = sourceGates.done === undefined ? {} : sourceGates.done
           const sourceAnchor = source.anchor === undefined || source.anchor === null ? {} : source.anchor
           const copy = {
             id: copyId,
             name: name === undefined || name === '' ? source.name + ' ' + t('detail.copySuffix') : name,
-            acceptanceMode: wanted('settings') ? source.acceptanceMode : 'auto',
-            acceptanceRules: wanted('settings') ? { ...source.acceptanceRules } : { ...source.acceptanceRules },
-            requiredLayers: wanted('settings') ? source.requiredLayers.slice() : [],
-            gates: { review: { ...gateReview }, done: { ...gateDone } },
+            acceptanceMode: copySettings ? source.acceptanceMode : 'auto',
+            acceptanceRules: copySettings ? { ...source.acceptanceRules } : normalizeRules(undefined),
+            requiredLayers: copySettings && Array.isArray(source.requiredLayers) ? source.requiredLayers.slice() : [],
+            gates: {
+              review: {
+                requireEvidence: gateReview.requireEvidence === true,
+                requireDeliverables: gateReview.requireDeliverables === true,
+              },
+              done: {
+                requireEvidence: gateDone.requireEvidence === true,
+                requireDeliverables: gateDone.requireDeliverables === true,
+              },
+            },
             anchor: wanted('anchor')
               ? {
                 digest: typeof sourceAnchor.digest === 'string' ? sourceAnchor.digest : '',
@@ -5750,7 +5763,7 @@ const MEMORY_PAGE = 6
                 updatedAt: typeof sourceAnchor.updatedAt === 'number' ? sourceAnchor.updatedAt : 0,
               }
               : { digest: '', decisions: [], risks: [], deviations: [], updatedAt: 0 },
-            rootDir: wanted('settings') ? source.rootDir : '',
+            rootDir: copySettings ? source.rootDir : '',
             materials: wanted('materials') ? source.materials : '',
             plan: null,
             tasks: [],

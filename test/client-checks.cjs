@@ -3556,6 +3556,100 @@ console.log('\n[46] a version-11 browser mirror migrates to the materials text')
     && hostState.board.projects[0].tasks[0].acceptedBy === 'auto',
     JSON.stringify(hostState.board.projects[0].tasks[0]))
 
+  console.log('\n[65] copying without the acceptance settings falls back to the defaults')
+  // Leaving the settings out is a real choice in the panel, so the optimistic
+  // mirror has to land on the document the Host builds (`emptyProject`), not on
+  // the source's rules. This source is deliberately the opposite of every default.
+  const noSettingsSeed = hostBoard.normalizeBoard({
+    version: 12,
+    revision: 260,
+    updatedAt: new Date().toISOString(),
+    projects: [{
+      id: 'p-src-nosettings',
+      name: '只要资料',
+      acceptanceMode: 'human',
+      acceptanceRules: {
+        requireEvidence: false,
+        requireDeliverables: true,
+        verifyDeliverables: false,
+        requireSession: true,
+        blockOnDebt: false,
+      },
+      requiredLayers: ['unit', 'build'],
+      rootDir: 'docs',
+      gates: {
+        review: { requireEvidence: true, requireDeliverables: true },
+        done: { requireEvidence: true, requireDeliverables: true },
+      },
+      materials: '只带这段资料',
+      memory: [],
+      trash: [],
+      tasks: [],
+    }],
+  })
+  await mount({ seedHost: noSettingsSeed })
+  await waitFor(() => stored() !== null && stored().projects.length === 1, 'the seeded board to load')
+  click(byButtonText('复制项目'))
+  await settle(160)
+  toggle(byAria('验收设置'), false)
+  await settle(120)
+  click(byButtonText('创建副本'))
+  // Read the mirror before the Host answers: this is the state the user is shown.
+  const noSettingsMirror = stored().projects.find(project => project.id !== 'p-src-nosettings') || null
+  check('the mirror leaves the copied acceptance rules out',
+    noSettingsMirror !== null
+    && noSettingsMirror.acceptanceRules.requireEvidence === true
+    && noSettingsMirror.acceptanceRules.requireDeliverables === false
+    && noSettingsMirror.acceptanceRules.verifyDeliverables === true
+    && noSettingsMirror.acceptanceRules.requireSession === false
+    && noSettingsMirror.acceptanceRules.blockOnDebt === true,
+    JSON.stringify(noSettingsMirror && noSettingsMirror.acceptanceRules))
+  check('the mirror leaves the copied layers and root out',
+    noSettingsMirror !== null && noSettingsMirror.requiredLayers.length === 0 && noSettingsMirror.rootDir === '',
+    JSON.stringify(noSettingsMirror && { layers: noSettingsMirror.requiredLayers, root: noSettingsMirror.rootDir }))
+  check('the mirror falls back to the automatic acceptance mode',
+    noSettingsMirror !== null && noSettingsMirror.acceptanceMode === 'auto',
+    JSON.stringify(noSettingsMirror && noSettingsMirror.acceptanceMode))
+  check('the mirror leaves the copied gates out',
+    noSettingsMirror !== null
+    && noSettingsMirror.gates.review.requireEvidence === false
+    && noSettingsMirror.gates.review.requireDeliverables === false
+    && noSettingsMirror.gates.done.requireEvidence === false
+    && noSettingsMirror.gates.done.requireDeliverables === false,
+    JSON.stringify(noSettingsMirror && noSettingsMirror.gates))
+  check('the mirror still carries the materials it was asked for',
+    noSettingsMirror !== null && noSettingsMirror.materials === '只带这段资料',
+    JSON.stringify(noSettingsMirror && noSettingsMirror.materials))
+
+  const hostHasNoSettingsCopy = await waitFor(
+    () => hostState.board.projects.some(project => project.id !== 'p-src-nosettings'),
+    'the Host to apply the settings-free copy', 8000)
+  const hostNoSettings = hostState.board.projects.find(project => project.id !== 'p-src-nosettings') || null
+  check('the Host resets the same settings, so both sides agree',
+    hostHasNoSettingsCopy === true && hostNoSettings !== null
+    && hostNoSettings.acceptanceMode === 'auto'
+    && hostNoSettings.acceptanceRules.requireEvidence === true
+    && hostNoSettings.acceptanceRules.requireDeliverables === false
+    && hostNoSettings.acceptanceRules.requireSession === false
+    && hostNoSettings.acceptanceRules.blockOnDebt === true
+    && hostNoSettings.requiredLayers.length === 0
+    && hostNoSettings.rootDir === '',
+    JSON.stringify(hostNoSettings && {
+      mode: hostNoSettings.acceptanceMode,
+      rules: hostNoSettings.acceptanceRules,
+      layers: hostNoSettings.requiredLayers,
+      root: hostNoSettings.rootDir,
+    }))
+  check('the source project keeps its own settings',
+    hostState.board.projects[0].acceptanceMode === 'human'
+    && hostState.board.projects[0].acceptanceRules.requireDeliverables === true
+    && hostState.board.projects[0].requiredLayers.length === 2
+    && hostState.board.projects[0].rootDir === 'docs',
+    JSON.stringify(hostState.board.projects[0] && {
+      mode: hostState.board.projects[0].acceptanceMode,
+      layers: hostState.board.projects[0].requiredLayers,
+    }))
+
   console.log('\n' + (failures === 0 ? 'ALL ' + checks + ' CHECKS PASSED' : failures + ' of ' + checks + ' CHECKS FAILED'))
   process.exit(failures === 0 ? 0 : 1)
 })().catch((error) => {
