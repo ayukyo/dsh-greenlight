@@ -1403,6 +1403,94 @@ export function applyOp(board, op, origin) {
       })
       return null
     }
+    case 'project.copy': {
+      // Copy a project as a template: the parts listed in `include` come over,
+      // everything else starts empty. Cards arrive as fresh work (backlog, no
+      // Session, no evidence) so a template copy never inherits someone else's
+      // finished state.
+      if (typeof op.sourceProjectId !== 'string' || op.sourceProjectId === '') return 'invalid_field'
+      const source = findProject(board, op.sourceProjectId)
+      if (source === undefined) return 'unknown_project'
+      const id = typeof op.id === 'string' && op.id !== '' ? op.id : createId('p')
+      if (findProject(board, id) !== undefined) return 'duplicate_id'
+      const include = isRecord(op.include) ? op.include : {}
+      const wanted = (key) => include[key] !== false
+      const requestedName = bounded(asString(op.name).trim(), MAX_TITLE_LENGTH)
+      const now = Date.now()
+      const copy = {
+        id,
+        name: requestedName !== '' ? requestedName : bounded(source.name + ' 副本', MAX_TITLE_LENGTH),
+        ...emptyProject(),
+        createdAt: now,
+      }
+      if (wanted('settings')) {
+        copy.acceptanceMode = source.acceptanceMode
+        copy.acceptanceRules = { ...source.acceptanceRules }
+        copy.requiredLayers = source.requiredLayers.slice()
+        copy.gates = {
+          review: { ...source.gates.review },
+          done: { ...source.gates.done },
+        }
+        copy.rootDir = source.rootDir
+      }
+      if (wanted('anchor')) {
+        copy.anchor = {
+          digest: source.anchor.digest,
+          decisions: source.anchor.decisions.map(entry => ({ ...entry })),
+          risks: source.anchor.risks.slice(),
+          deviations: source.anchor.deviations.slice(),
+          updatedAt: source.anchor.updatedAt,
+        }
+      }
+      if (wanted('materials')) copy.materials = source.materials
+      const taskIdMap = new Map()
+      if (wanted('tasks')) {
+        for (const task of source.tasks) {
+          const nextId = createId('t')
+          taskIdMap.set(task.id, nextId)
+          copy.tasks.push(normalizeTask({
+            ...task,
+            id: nextId,
+            status: 'backlog',
+            progress: 0,
+            sessionId: '',
+            workspaceId: '',
+            contextSentAt: 0,
+            evidence: '',
+            deliverables: task.deliverables.slice(),
+            acceptedBy: '',
+            acceptedAt: 0,
+            acceptance: null,
+            verification: null,
+            claims: [],
+            pendingVerification: [],
+            reviews: [],
+            events: [],
+            reviewReason: '',
+            createdAt: now,
+            updatedAt: now,
+          }))
+        }
+      }
+      if (wanted('memory')) {
+        for (const entry of source.memory) {
+          copy.memory.push({
+            id: createId('m'),
+            text: entry.text,
+            taskId: taskIdMap.get(entry.taskId) || '',
+            createdAt: now,
+          })
+        }
+      }
+      board.projects.push(copy)
+      op.result = {
+        projectId: id,
+        taskCount: copy.tasks.length,
+        memoryCount: copy.memory.length,
+        materialsCopied: copy.materials !== '',
+      }
+      return null
+    }
     case 'project.setAcceptance': {
       if (project === undefined) return 'unknown_project'
       if (op.mode !== undefined) {

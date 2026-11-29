@@ -3367,6 +3367,195 @@ console.log('\n[46] a version-11 browser mirror migrates to the materials text')
     textOf().indexOf('拆解草案') >= 0,
     textOf().slice(0, 320))
 
+  console.log('\n[63] copy a project as a template')
+  const copySeed = {
+    version: 12,
+    revision: 150,
+    updatedAt: new Date().toISOString(),
+    projects: [{
+      id: 'p-src',
+      name: '模板项目',
+      acceptanceMode: 'auto',
+      acceptanceRules: { requireEvidence: true, requireDeliverables: true, verifyDeliverables: false, requireSession: false, blockOnDebt: true },
+      requiredLayers: ['unit'],
+      gates: { review: { requireEvidence: true, requireDeliverables: false }, done: { requireEvidence: false, requireDeliverables: false } },
+      anchor: { digest: '做一个东西', decisions: [{ title: '用 A', reason: '简单', source: '' }], risks: ['没测 WSL'], deviations: [], updatedAt: 1 },
+      rootDir: '',
+      materials: '项目资料原文',
+      memory: [{ id: 'm-1', text: '记住这条', taskId: 't-src', createdAt: 1 }],
+      trash: [],
+      tasks: [{
+        id: 't-src', title: '已完成的卡', status: 'done', progress: 100, sessionId: 'session-old',
+        contextSentAt: 123, evidence: '做完了', acceptedBy: 'auto', acceptedAt: 5,
+      }],
+    }],
+  }
+  await mount({ seedHost: copySeed })
+  await settle(320)
+
+  const copyButton = byButtonText('复制项目')
+  check('the project header offers a copy control', copyButton !== null, textOf().slice(0, 320))
+  check('no copy panel until it is opened', byAria('新项目名称') === null)
+
+  click(copyButton)
+  await settle(160)
+  check('opening the panel asks for a name', byAria('新项目名称') !== null, textOf().slice(0, 320))
+  check('the name defaults to a copy of the source',
+    byAria('新项目名称').props.value === '模板项目 副本',
+    String(byAria('新项目名称').props.value))
+  const copyParts = ['项目资料', '子任务', '验收设置', '项目记忆', '决策锚点'].map(label => byAria(label))
+  check('every part is offered as a checkbox',
+    copyParts.every(control => control !== null && control.props.checked === true),
+    JSON.stringify(copyParts.map(control => control && control.props.checked)))
+  check('the panel can be cancelled', byButtonText('取消') !== null)
+
+  // Turning a part off must reach the op.
+  toggle(byAria('子任务'), false)
+  await settle(120)
+  const opsBeforeCopy = sentOps.length
+  change(byAria('新项目名称'), '新模板')
+  await settle(120)
+  click(byButtonText('创建副本'))
+  await settle(500)
+  await flush()
+
+  const copyOps = sentOps.slice(opsBeforeCopy).filter(op => op.type === 'project.copy')
+  check('creating the copy sends one project.copy', copyOps.length === 1, JSON.stringify(copyOps))
+  check('the op names the source and the new project',
+    copyOps.length === 1 && copyOps[0].sourceProjectId === 'p-src' && typeof copyOps[0].id === 'string',
+    copyOps.length === 1 ? JSON.stringify({ source: copyOps[0].sourceProjectId, id: copyOps[0].id }) : 'no op')
+  check('the op carries the chosen parts',
+    copyOps.length === 1
+    && copyOps[0].include.materials === true
+    && copyOps[0].include.tasks === false
+    && copyOps[0].include.settings === true
+    && copyOps[0].include.memory === true,
+    copyOps.length === 1 ? JSON.stringify(copyOps[0].include) : 'no op')
+  check('the op carries the typed name',
+    copyOps.length === 1 && copyOps[0].name === '新模板',
+    copyOps.length === 1 ? copyOps[0].name : 'no op')
+
+  // The mirror already holds the copy, and the board opens it.
+  const copiedMirror = stored().projects.filter(project => project.id !== 'p-src')
+  check('the copy lands in the local mirror at once', copiedMirror.length === 1,
+    JSON.stringify(stored().projects.map(project => project.id)))
+  const mirrorCopy = copiedMirror[0] === undefined ? {} : copiedMirror[0]
+  check('the copy carries the materials but not the cards',
+    mirrorCopy.materials === '项目资料原文' && mirrorCopy.tasks.length === 0,
+    JSON.stringify({ materials: mirrorCopy.materials, tasks: mirrorCopy.tasks && mirrorCopy.tasks.length }))
+  check('the copy carries the acceptance settings',
+    mirrorCopy.acceptanceRules.requireDeliverables === true && mirrorCopy.acceptanceRules.blockOnDebt === true,
+    JSON.stringify(mirrorCopy.acceptanceRules))
+  check('the copy carries the memory',
+    mirrorCopy.memory.length === 1 && mirrorCopy.memory[0].text === '记住这条',
+    JSON.stringify(mirrorCopy.memory))
+  check('the copied project is the one on screen',
+    textOf().includes('新模板'),
+    textOf().slice(0, 320))
+  check('the panel closes after creating', byAria('新项目名称') === null)
+  check('the source project is untouched',
+    stored().projects[0].tasks[0].status === 'done'
+    && stored().projects[0].tasks[0].sessionId === 'session-old',
+    JSON.stringify(stored().projects[0].tasks[0]))
+
+  console.log('\n[64] copy a project together with its cards')
+  // Seed a *normalized* board, the way the real Host serves one (the store
+  // normalizes on read). The copy op dereferences fields such as
+  // `task.deliverables`; a hand-written raw seed can lack them, which makes the
+  // fake Host throw and the client retry as if the network were down.
+  const copyTasksSeed = hostBoard.normalizeBoard({
+    version: 12,
+    revision: 200,
+    updatedAt: new Date().toISOString(),
+    projects: [{
+      id: 'p-src-cards',
+      name: '带卡模板',
+      acceptanceMode: 'auto',
+      acceptanceRules: { requireEvidence: true, requireDeliverables: true, verifyDeliverables: false, requireSession: false, blockOnDebt: false },
+      requiredLayers: ['unit'],
+      materials: '模板资料',
+      memory: [{ id: 'm-src-cards', text: '记住这条', taskId: 't-src-cards', createdAt: 1 }],
+      trash: [],
+      tasks: [{
+        id: 't-src-cards',
+        title: '已验收的卡',
+        status: 'done',
+        progress: 100,
+        sessionId: 'session-old',
+        workspaceId: 'ws-1',
+        contextSentAt: 99,
+        evidence: '做完了',
+        deliverables: ['docs/out.md'],
+        acceptedBy: 'auto',
+        acceptedAt: 5,
+      }],
+    }],
+  })
+  await mount({ seedHost: copyTasksSeed })
+  // Let the first load adopt the Host revision before clicking: a click while it
+  // is still in flight would send the op with revision -1 and exercise the 409
+  // rebase path instead of the copy path.
+  await waitFor(() => stored() !== null && stored().projects.length === 1, 'the seeded board to load')
+  const cardCopyOpsBefore = sentOps.length
+  click(byButtonText('复制项目'))
+  await settle(160)
+  const cardCopyBox = byAria('子任务')
+  check('the copy panel offers the cards by default',
+    cardCopyBox !== null && cardCopyBox.props.checked === true,
+    JSON.stringify(cardCopyBox && cardCopyBox.props.checked))
+  click(byButtonText('创建副本'))
+  // The click writes the copy into the browser mirror synchronously, so this is
+  // the optimistic state the user sees before the Host answers: the cards must
+  // already read as fresh work there.
+  const mirrorCopiedProject = stored().projects.find(project => project.id !== 'p-src-cards') || null
+  const mirrorCopiedTask = mirrorCopiedProject === null || mirrorCopiedProject.tasks.length === 0
+    ? null
+    : mirrorCopiedProject.tasks[0]
+  check('the mirror shows a fresh card at once',
+    mirrorCopiedTask !== null
+    && mirrorCopiedTask.status === 'backlog'
+    && mirrorCopiedTask.progress === 0
+    && mirrorCopiedTask.sessionId === ''
+    && mirrorCopiedTask.acceptedBy === '',
+    JSON.stringify(mirrorCopiedTask && {
+      status: mirrorCopiedTask.status,
+      progress: mirrorCopiedTask.progress,
+      sessionId: mirrorCopiedTask.sessionId,
+      acceptedBy: mirrorCopiedTask.acceptedBy,
+    }))
+  // One copy is one op. Wait for the Host to have applied it instead of sleeping
+  // a fixed number of milliseconds: the flush timer and the 409 rebase are both
+  // asynchronous, so a short sleep is exactly the race the old attempt lost.
+  const hostHasCopy = await waitFor(
+    () => hostState.board.projects.some(project => project.id !== 'p-src-cards' && project.tasks.length === 1),
+    'the Host to apply the copy with its cards', 8000)
+  const cardCopyOps = sentOps.slice(cardCopyOpsBefore).filter(op => op.type === 'project.copy')
+  const hostCopy = hostState.board.projects.find(project => project.id !== 'p-src-cards') || null
+  const hostCopiedTask = hostCopy === null || hostCopy.tasks.length === 0 ? null : hostCopy.tasks[0]
+  check('the op asks for the cards',
+    cardCopyOps.length === 1 && cardCopyOps[0].include.tasks === true,
+    JSON.stringify(cardCopyOps.map(op => op.include)))
+  check('the Host applied the copy',
+    hostHasCopy === true && hostCopy !== null && cardCopyOps.length === 1 && hostCopy.id === cardCopyOps[0].id,
+    JSON.stringify({ hasCopy: hostHasCopy, opIds: cardCopyOps.map(op => op.id), hostId: hostCopy && hostCopy.id }))
+  check('the Host copy keeps the card in backlog',
+    hostCopiedTask !== null && hostCopiedTask.status === 'backlog',
+    JSON.stringify(hostCopiedTask && hostCopiedTask.status))
+  check('the Host copy keeps the card at zero progress',
+    hostCopiedTask !== null && hostCopiedTask.progress === 0,
+    JSON.stringify(hostCopiedTask && hostCopiedTask.progress))
+  check('the Host copy keeps the card off any Session',
+    hostCopiedTask !== null && hostCopiedTask.sessionId === '',
+    JSON.stringify(hostCopiedTask && hostCopiedTask.sessionId))
+  check('the Host copy keeps the card unaccepted',
+    hostCopiedTask !== null && hostCopiedTask.acceptedBy === '',
+    JSON.stringify(hostCopiedTask && hostCopiedTask.acceptedBy))
+  check('the source project keeps its finished card',
+    hostState.board.projects[0].tasks[0].status === 'done'
+    && hostState.board.projects[0].tasks[0].sessionId === 'session-old'
+    && hostState.board.projects[0].tasks[0].acceptedBy === 'auto',
+    JSON.stringify(hostState.board.projects[0].tasks[0]))
+
   console.log('\n' + (failures === 0 ? 'ALL ' + checks + ' CHECKS PASSED' : failures + ' of ' + checks + ' CHECKS FAILED'))
   process.exit(failures === 0 ? 0 : 1)
 })().catch((error) => {

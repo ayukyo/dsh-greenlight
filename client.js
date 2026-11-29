@@ -141,6 +141,16 @@ const MEMORY_PAGE = 6
       'detail.untitled': '未命名项目',
       'detail.progress': '完成度',
       'detail.deleteProject': '删除项目',
+      'detail.copyProject': '复制项目',
+      'detail.copySuffix': '副本',
+      'detail.copyName': '新项目名称',
+      'detail.copyMaterials': '项目资料',
+      'detail.copyTasks': '子任务',
+      'detail.copySettings': '验收设置',
+      'detail.copyMemory': '项目记忆',
+      'detail.copyAnchor': '决策锚点',
+      'detail.copyConfirm': '创建副本',
+      'detail.copyCancel': '取消',
       'detail.deleteProjectConfirm': '删除项目「%s」？\n\n该项目下的子任务和项目记忆都会一起删除。',
       'materials.section': '项目资料',
       'materials.placeholder': '例：docs/需求.md、接口文档链接、先评审再实现',
@@ -387,6 +397,16 @@ const MEMORY_PAGE = 6
       'detail.untitled': 'Untitled project',
       'detail.progress': 'Completion',
       'detail.deleteProject': 'Delete project',
+      'detail.copyProject': 'Copy project',
+      'detail.copySuffix': 'copy',
+      'detail.copyName': 'New project name',
+      'detail.copyMaterials': 'Project materials',
+      'detail.copyTasks': 'Subtasks',
+      'detail.copySettings': 'Acceptance settings',
+      'detail.copyMemory': 'Project memory',
+      'detail.copyAnchor': 'Decision anchor',
+      'detail.copyConfirm': 'Create copy',
+      'detail.copyCancel': 'Cancel',
       'detail.deleteProjectConfirm': 'Delete the project "%s"?\n\nIts subtasks and project memory are deleted with it.',
       'materials.section': 'Project materials',
       'materials.placeholder': 'e.g. docs/spec.md, an API doc link, review before implementing',
@@ -1923,6 +1943,33 @@ const MEMORY_PAGE = 6
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+/* The copy panel is a small form under the title row, not a modal dialog. */
+.dsh-board__copyPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.dsh-board__copyNameRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.dsh-board__copyNameRow .dsh-board__input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.dsh-board__copyParts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
 }
 .dsh-board__rules {
   display: flex;
@@ -4794,6 +4841,32 @@ const MEMORY_PAGE = 6
         setMemoryLink('')
       }
 
+      // Copying a project is a template decision, so the board asks which parts
+      // travel before anything is written.
+      const [copying, setCopying] = React.useState(false)
+      const [copyName, setCopyName] = React.useState('')
+      const [copyInclude, setCopyInclude] = React.useState({
+        materials: true,
+        tasks: true,
+        settings: true,
+        memory: true,
+        anchor: true,
+      })
+      const startCopy = () => {
+        setCopyName(project.name + ' ' + t('detail.copySuffix'))
+        setCopyInclude({ materials: true, tasks: true, settings: true, memory: true, anchor: true })
+        setCopying(true)
+      }
+      const cancelCopy = () => { setCopying(false) }
+      const confirmCopy = () => {
+        const name = copyName.trim() === '' ? project.name + ' ' + t('detail.copySuffix') : copyName.trim()
+        actions.copyProject(name, copyInclude)
+        setCopying(false)
+      }
+      const toggleCopyPart = (key, value) => {
+        setCopyInclude(previous => ({ ...previous, [key]: value }))
+      }
+
       /**
        * Open the draft for editing, seeded from what the AI produced.
        */
@@ -4977,8 +5050,44 @@ const MEMORY_PAGE = 6
             h('button', {
               type: 'button',
               className: 'dsh-board__ghost',
+              onClick: () => { startCopy() },
+            }, t('detail.copyProject')),
+            h('button', {
+              type: 'button',
+              className: 'dsh-board__ghost',
               onClick: () => { actions.deleteProject() },
             }, t('detail.deleteProject'))),
+          copying
+            ? h('div', { className: 'dsh-board__copyPanel' },
+              h('label', { className: 'dsh-board__copyNameRow' },
+                h('span', { className: 'dsh-board__sectionHint' }, t('detail.copyName')),
+                h('input', {
+                  className: 'dsh-board__input dsh-board__input--compact',
+                  type: 'text',
+                  value: copyName,
+                  'aria-label': t('detail.copyName'),
+                  onChange: (event) => { setCopyName(event.target.value) },
+                })),
+              h('div', { className: 'dsh-board__copyParts' },
+                ...[
+                  ['materials', 'detail.copyMaterials'],
+                  ['tasks', 'detail.copyTasks'],
+                  ['settings', 'detail.copySettings'],
+                  ['memory', 'detail.copyMemory'],
+                  ['anchor', 'detail.copyAnchor'],
+                ].map(([key, labelKey]) =>
+                  h('label', { className: 'dsh-board__ruleLabel', key },
+                    h('input', {
+                      type: 'checkbox',
+                      checked: copyInclude[key] === true,
+                      'aria-label': t(labelKey),
+                      onChange: (event) => { toggleCopyPart(key, event.target.checked) },
+                    }),
+                    h('span', null, t(labelKey))))),
+              h('div', { className: 'dsh-board__form' },
+                h('button', { type: 'button', className: 'dsh-board__primary', onClick: confirmCopy }, t('detail.copyConfirm')),
+                h('button', { type: 'button', className: 'dsh-board__ghost', onClick: cancelCopy }, t('detail.copyCancel'))))
+            : null,
           h('div', { className: 'dsh-board__acceptanceRow' },
             h('span', { className: 'dsh-board__sectionHint' }, t('project.acceptance')),
             h('select', {
@@ -5607,6 +5716,101 @@ const MEMORY_PAGE = 6
               : task)),
           }))
           sync.enqueue([{ type: 'task.patch', projectId: selectedProjectId, taskId, patch }])
+        },
+        // Copy the open project as a template. The mirror gets the same document
+        // the Host will build, so the new project opens at once; the Host op then
+        // writes it for real under the id minted here.
+        copyProject: (name, include) => {
+          if (selectedProjectId === '') return
+          const source = projects.find(entry => entry.id === selectedProjectId)
+          if (source === undefined) return
+          const copyId = createId('p')
+          const parts = include === undefined || include === null ? {} : include
+          const wanted = (key) => parts[key] !== false
+          const now = Date.now()
+          // The browser mirror keeps a thinner document than the Host does (no
+          // gates, no anchor timestamps), so every read here tolerates absence.
+          const sourceGates = source.gates === undefined || source.gates === null ? {} : source.gates
+          const gateReview = sourceGates.review === undefined ? {} : sourceGates.review
+          const gateDone = sourceGates.done === undefined ? {} : sourceGates.done
+          const sourceAnchor = source.anchor === undefined || source.anchor === null ? {} : source.anchor
+          const copy = {
+            id: copyId,
+            name: name === undefined || name === '' ? source.name + ' ' + t('detail.copySuffix') : name,
+            acceptanceMode: wanted('settings') ? source.acceptanceMode : 'auto',
+            acceptanceRules: wanted('settings') ? { ...source.acceptanceRules } : { ...source.acceptanceRules },
+            requiredLayers: wanted('settings') ? source.requiredLayers.slice() : [],
+            gates: { review: { ...gateReview }, done: { ...gateDone } },
+            anchor: wanted('anchor')
+              ? {
+                digest: typeof sourceAnchor.digest === 'string' ? sourceAnchor.digest : '',
+                decisions: Array.isArray(sourceAnchor.decisions) ? sourceAnchor.decisions.map(entry => ({ ...entry })) : [],
+                risks: Array.isArray(sourceAnchor.risks) ? sourceAnchor.risks.slice() : [],
+                deviations: Array.isArray(sourceAnchor.deviations) ? sourceAnchor.deviations.slice() : [],
+                updatedAt: typeof sourceAnchor.updatedAt === 'number' ? sourceAnchor.updatedAt : 0,
+              }
+              : { digest: '', decisions: [], risks: [], deviations: [], updatedAt: 0 },
+            rootDir: wanted('settings') ? source.rootDir : '',
+            materials: wanted('materials') ? source.materials : '',
+            plan: null,
+            tasks: [],
+            memory: [],
+            trash: [],
+            createdAt: now,
+          }
+          const idMap = {}
+          if (wanted('tasks')) {
+            for (const task of source.tasks) {
+              const nextId = createId('t')
+              idMap[task.id] = nextId
+              copy.tasks.push({
+                ...task,
+                id: nextId,
+                status: 'backlog',
+                progress: 0,
+                sessionId: '',
+                workspaceId: '',
+                contextSentAt: 0,
+                evidence: '',
+                acceptedBy: '',
+                acceptedAt: 0,
+                acceptance: null,
+                verification: null,
+                claims: [],
+                pendingVerification: [],
+                reviews: [],
+                events: [],
+                reviewReason: '',
+                createdAt: now,
+                updatedAt: now,
+              })
+            }
+          }
+          if (wanted('memory')) {
+            for (const entry of source.memory) {
+              copy.memory.push({
+                id: createId('m'),
+                text: entry.text,
+                taskId: idMap[entry.taskId] === undefined ? '' : idMap[entry.taskId],
+                createdAt: now,
+              })
+            }
+          }
+          commit(projects.concat([copy]))
+          setSelectedId(copyId)
+          sync.enqueue([{
+            type: 'project.copy',
+            sourceProjectId: source.id,
+            id: copyId,
+            name: copy.name,
+            include: {
+              materials: wanted('materials'),
+              tasks: wanted('tasks'),
+              settings: wanted('settings'),
+              memory: wanted('memory'),
+              anchor: wanted('anchor'),
+            },
+          }])
         },
         deleteTask: (taskId) => {
           if (selectedProjectId === '') return

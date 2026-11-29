@@ -992,3 +992,91 @@ test('the store parks the previous document before a whole-document write', asyn
   const blank = createStore(join(dir, 'missing', 'board.json'))
   assert.equal(await blank.backup('before-replace'), '')
 })
+test('project.copy brings over the chosen parts and resets the work', () => {
+  const board = emptyBoard()
+  assert.equal(applyOp(board, { type: 'project.add', id: 'src', name: '模板项目' }), null)
+  assert.equal(applyOp(board, { type: 'project.setMaterials', projectId: 'src', materials: '约定：先复现再改' }), null)
+  assert.equal(applyOp(board, {
+    type: 'project.setAcceptance',
+    projectId: 'src',
+    mode: 'auto',
+    rules: { requireDeliverables: true, blockOnDebt: false },
+  }), null)
+  assert.equal(applyOp(board, { type: 'task.add', projectId: 'src', id: 't-a', title: '第一步', priority: 'high', tags: ['x'] }), null)
+  assert.equal(applyOp(board, { type: 'task.patch', projectId: 'src', taskId: 't-a', patch: { status: 'running', progress: 60, sessionId: 'session-x' } }), null)
+  assert.equal(applyOp(board, { type: 'memory.add', projectId: 'src', text: '记住这条', taskId: 't-a' }), null)
+
+  const op = { type: 'project.copy', sourceProjectId: 'src', id: 'dst', name: '新项目' }
+  assert.equal(applyOp(board, op), null)
+  const copy = board.projects.find(project => project.id === 'dst')
+  assert.notEqual(copy, undefined, 'the copy exists')
+  assert.equal(copy.name, '新项目')
+  assert.equal(copy.materials, '约定：先复现再改', 'materials come over by default')
+  assert.equal(copy.acceptanceRules.requireDeliverables, true, 'settings come over by default')
+  assert.equal(copy.acceptanceRules.blockOnDebt, false)
+  assert.equal(op.result.taskCount, 1)
+  assert.equal(op.result.memoryCount, 1)
+
+  // The card is new work: same definition, none of the finished state.
+  const copiedTask = copy.tasks[0]
+  assert.notEqual(copiedTask.id, 't-a', 'a copied card gets its own id')
+  assert.equal(copiedTask.title, '第一步')
+  assert.equal(copiedTask.priority, 'high')
+  assert.deepEqual(copiedTask.tags, ['x'])
+  assert.equal(copiedTask.status, 'backlog', 'a copied card starts planned, not done')
+  assert.equal(copiedTask.progress, 0)
+  assert.equal(copiedTask.sessionId, '')
+  assert.equal(copiedTask.acceptedBy, '')
+  // Memory follows the card it was attached to.
+  assert.equal(copy.memory[0].text, '记住这条')
+  assert.equal(copy.memory[0].taskId, copiedTask.id, 'memory points at the copied card')
+  assert.notEqual(copy.memory[0].id, board.projects[0].memory[0].id, 'memory gets its own id')
+
+  // The source is untouched.
+  const source = board.projects.find(project => project.id === 'src')
+  assert.equal(source.tasks[0].status, 'running')
+  assert.equal(source.memory[0].taskId, 't-a')
+})
+
+test('project.copy honours include flags', () => {
+  const board = emptyBoard()
+  assert.equal(applyOp(board, { type: 'project.add', id: 'src', name: '模板' }), null)
+  assert.equal(applyOp(board, { type: 'project.setMaterials', projectId: 'src', materials: '共享资料' }), null)
+  assert.equal(applyOp(board, { type: 'task.add', projectId: 'src', id: 't-a', title: '卡片' }), null)
+  assert.equal(applyOp(board, { type: 'memory.add', projectId: 'src', text: '记忆', taskId: '' }), null)
+
+  assert.equal(applyOp(board, {
+    type: 'project.copy',
+    sourceProjectId: 'src',
+    id: 'only-settings',
+    include: { materials: false, tasks: false, memory: false, anchor: false },
+  }), null)
+  const stripped = board.projects.find(project => project.id === 'only-settings')
+  assert.equal(stripped.materials, '')
+  assert.equal(stripped.tasks.length, 0)
+  assert.equal(stripped.memory.length, 0)
+  assert.equal(stripped.acceptanceMode, 'auto', 'settings still come over unless turned off')
+  // A copy with no name gets a readable default.
+  assert.match(stripped.name, /副本$/)
+
+  assert.equal(applyOp(board, {
+    type: 'project.copy',
+    sourceProjectId: 'src',
+    id: 'with-memory-only',
+    include: { materials: true, tasks: false, memory: true, settings: false },
+  }), null)
+  const memoryOnly = board.projects.find(project => project.id === 'with-memory-only')
+  assert.equal(memoryOnly.materials, '共享资料')
+  assert.equal(memoryOnly.memory.length, 1)
+  assert.equal(memoryOnly.memory[0].taskId, '', 'a memory link to an uncopied card is dropped')
+  assert.equal(memoryOnly.tasks.length, 0)
+})
+
+test('project.copy refuses bad sources and duplicate ids', () => {
+  const board = emptyBoard()
+  assert.equal(applyOp(board, { type: 'project.add', id: 'src', name: '模板' }), null)
+  assert.equal(applyOp(board, { type: 'project.copy', sourceProjectId: 'nope' }), 'unknown_project')
+  assert.equal(applyOp(board, { type: 'project.copy' }), 'invalid_field')
+  assert.equal(applyOp(board, { type: 'project.copy', sourceProjectId: 'src', id: 'src' }), 'duplicate_id')
+  assert.equal(board.projects.length, 1, 'a refused copy adds nothing')
+})

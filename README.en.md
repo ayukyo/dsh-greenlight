@@ -15,9 +15,9 @@ projects and subtasks, each subtask can own a main Session, and when an agent su
 the `greenlight_*` tools it reports **a completion note, verification claims and deliverables** —
 the Host decides whether the card may close.
 
-<img alt="Greenlight board: the project-rail toggle beside the title, the project summary with acceptance rules, and the multi-line materials block" src="docs/board.png" width="900">
+<img alt="Greenlight board: the project-rail toggle beside the title; the Copy project panel opened on the project title row shows the parts to carry over (materials, subtasks, acceptance settings, memory, decision anchor), with the acceptance mode, rules and the multi-line materials block below" src="docs/board.png" width="900">
 
-<img alt="The same page further down: tasks arranged as full-width status lanes (planned, todo, running, review, …), each card carrying its status pill, title, note and priority" src="docs/columns.png" width="900">
+<img alt="The same page further down: Add subtask and Split into subtasks sit beside the description box; the draft's cards land in Planned, and the lanes stack full-width (planned, todo, running, …) with each card carrying its status pill, title, note and priority" src="docs/columns.png" width="900">
 
 <img alt="A draft plan from the agent: three proposed cards with notes, and the create / edit / discard controls" src="docs/draft.png" width="900">
 
@@ -63,6 +63,14 @@ Humans stop reviewing everything and start handling exceptions. That is the gree
   human presses create, and an edit keeps the deliverables and priority the agent attached
 - Confirmed draft cards land in **Backlog**: planned but not yet queued — move them to Todo before
   auto dispatch will pick them up
+
+**Copy a project as a template**
+- **Copy project** on the title row asks which parts travel (materials / subtasks / acceptance settings /
+  memory / decision anchor) and for a new name, then creates the copy
+- Copied subtasks always arrive in **Backlog** with their definition kept (title, note, priority, tags,
+  deliverables) and their execution state cleared (status, progress, Session, evidence, acceptance):
+  a copy is "the same work, once more", not a historical snapshot
+- Memory entries whose card was not copied survive, just without the card link
 
 **Context**
 - Projects → subtasks, each subtask bindable to one main Session, one-click dispatch
