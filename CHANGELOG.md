@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## 未发布
+## 0.4.18
 
 **复制项目：镜像与 Host 对齐**
 
