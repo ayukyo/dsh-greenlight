@@ -1694,18 +1694,22 @@ const fakeCtx = {
       && typeof element.props.className === 'string'
       && element.props.className.indexOf('dsh-board__chip--stale') >= 0)
   check('the card says its report may be out of date',
-    Boolean(staleChip) && childText(staleChip) === '可能过时',
+    Boolean(staleChip) && childText(staleChip) === '信息过时-同步',
     staleCard === null ? 'no card' : textOf().slice(0, 300))
+  check('the warning is itself a button, so one element holds warning and action',
+    Boolean(staleChip) && staleChip.type === 'button',
+    staleChip === null || staleChip === undefined ? 'no chip' : String(staleChip.type))
+  check('the warning keeps a tooltip that explains it',
+    Boolean(staleChip) && typeof staleChip.props.title === 'string' && staleChip.props.title.length > 20,
+    staleChip === null || staleChip === undefined ? 'no chip' : String(staleChip.props.title))
   check('a fresh report carries no such warning',
     findIn(cardOf('刚提交的卡'), element => element.props
       && typeof element.props.className === 'string'
       && element.props.className.indexOf('dsh-board__chip--stale') >= 0) === undefined)
-  const askButton = byButtonText('要求重新提交')
-  check('the folded card offers to ask for a fresh report', askButton !== null, textOf().slice(0, 300))
-  check('the request is only offered for the out-of-date card',
-    findAll(element => element.type === 'button' && childText(element) === '要求重新提交').length === 1,
+  check('no second control repeats the warning',
+    findAll(element => element.type === 'button' && childText(element) === '要求重新提交').length === 0,
     String(findAll(element => element.type === 'button' && childText(element) === '要求重新提交').length))
-  click(askButton)
+  click(staleChip)
   await flush()
   await settle(300)
   check('the request goes into the bound Session',

@@ -217,13 +217,11 @@ const MEMORY_PAGE = 6
       'task.requireHuman': '需要我验收',
       'task.requireHumanHint': '勾选后：即使自动验收的规则都满足，也要你点「通过」才完成',
       'task.requireHumanChip': '待我验收',
-      'task.stale': '可能过时',
-      'task.staleHint': '这张卡的完成说明早于会话的最后一轮：提交之后会话又跑过，结论可能已经变了',
-      'task.resubmit': '要求重新提交',
-      'task.resubmitting': '已发出…',
-      'task.resubmitHint': '往这个会话发一句：把最近这轮的新结论重新提交到卡片',
+      'task.staleSync': '信息过时-同步',
+      'task.staleSyncing': '同步中…',
+      'task.staleHint': '这张卡的完成说明早于会话的最后一轮：提交之后会话又跑过，结论可能已经变了。点这里让会话把最新结论重新提交到这张卡（旧内容会保留）',
       'task.resubmitNoSession': '这张卡还没有绑定会话，先绑定或派活',
-      'task.resubmitFailed': '发不出重新提交的提示词',
+      'task.resubmitFailed': '发不出同步的提示词',
       'task.delete': '删除子任务',
       'task.linkedMemory': '条记忆',
       'task.done': '已完成',
@@ -484,13 +482,11 @@ const MEMORY_PAGE = 6
       'task.requireHuman': 'Needs my acceptance',
       'task.requireHumanHint': 'While checked: even when every automatic rule passes, the card waits for your 通过 click',
       'task.requireHumanChip': 'Awaiting me',
-      'task.stale': 'May be out of date',
-      'task.staleHint': 'The report on this card predates the Session\u2019s last round: it kept working after submitting, so the conclusions may have moved on',
-      'task.resubmit': 'Ask for a fresh report',
-      'task.resubmitting': 'Asked…',
-      'task.resubmitHint': 'Send this Session one line: submit the newest conclusions to the card',
+      'task.staleSync': 'Out of date · sync',
+      'task.staleSyncing': 'Syncing…',
+      'task.staleHint': 'The report on this card predates the Session\u2019s last round: it kept working after submitting, so the conclusions may have moved on. Click to ask it to submit the newest conclusions to this card (the old text is kept)',
       'task.resubmitNoSession': 'This card has no Session yet; bind or dispatch one first',
-      'task.resubmitFailed': 'Could not send the request',
+      'task.resubmitFailed': 'Could not send the sync request',
       'task.delete': 'Delete subtask',
       'task.linkedMemory': 'memory entries',
       'task.done': 'Done',
@@ -2575,6 +2571,30 @@ const MEMORY_PAGE = 6
   border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 32%, transparent);
   color: var(--dsw-alias-state-warn-primary);
   font-weight: 500;
+}
+.dsh-board__chip--action {
+  /* This chip is also the control that fixes what it reports, so it has to read as
+     clickable: same warning tone, but a pointer, a hover that deepens the tint, and
+     the browser's own focus ring. The pair "warning + the action for it" stays one
+     element, which is what keeps a folded card to a single row. */
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  padding: 2px 8px;
+  border-radius: 999px;
+  transition: background 120ms ease;
+}
+.dsh-board__chip--action:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 20%, transparent);
+}
+.dsh-board__chip--action:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 .dsh-board__chipRow {
   display: flex;
@@ -4677,16 +4697,21 @@ const MEMORY_PAGE = 6
       if (task.requireHuman === true) {
         metadataChips.push(h('span', { key: 'requireHuman', className: 'dsh-board__chip' }, t('task.requireHumanChip')))
       }
-      // The report on this card is older than the conversation behind it. It is a
-      // warning, not a verdict: the text stays as it was written, and the card says
-      // so before a human judges it.
+      // The report on this card is older than the conversation behind it, and the one
+      // useful thing to do about that is ask for a fresh one: the chip itself is the
+      // control that does it, so a folded card carries a single element instead of a
+      // warning plus a button that repeats it. The text on the card is never
+      // rewritten - only the Session is asked to report again.
       if (task.staleAt > 0) {
-        metadataChips.push(h('span', {
+        metadataChips.push(h('button', {
           key: 'stale',
-          className: 'dsh-board__chip dsh-board__chip--stale',
+          type: 'button',
+          className: 'dsh-board__chip dsh-board__chip--stale dsh-board__chip--action',
           'data-stale': 'true',
+          disabled: resubmitBusy || task.sessionId === '',
           title: t('task.staleHint'),
-        }, t('task.stale')))
+          onClick: askResubmit,
+        }, resubmitBusy ? t('task.staleSyncing') : t('task.staleSync')))
       }
       // A bound Session is part of the card's state, not its detail: the folded
       // card carries its title and the running/idle dot.
@@ -4880,18 +4905,6 @@ const MEMORY_PAGE = 6
           }, sessionArchived
             ? t('task.sessionGone')
             : dispatchBusy ? t('task.dispatching') : armed ? t('task.openSession') : t('task.dispatch')),
-          // The report on file is older than the conversation, so offer the one
-          // action that fixes it: ask the Session to report again. It sits before
-          // the review answers because it is a request, not a decision.
-          task.staleAt > 0
-            ? h('button', {
-              type: 'button',
-              className: 'dsh-board__ghost dsh-board__ghost--go',
-              disabled: resubmitBusy || task.sessionId === '',
-              title: t('task.resubmitHint'),
-              onClick: askResubmit,
-            }, resubmitBusy ? t('task.resubmitting') : t('task.resubmit'))
-            : null,
           // Only a card in review pays for the two answers. Accept is this board's
           // own green light: green means the card is done, red means it goes back.
           // A filled black commit would read as "just another primary" next to the
