@@ -1525,6 +1525,23 @@ export function applyOp(board, op, origin) {
       project.name = bounded(op.name, MAX_TITLE_LENGTH)
       return null
     }
+    case 'project.move': {
+      // The rail is arranged by hand. Its order is the order the document lists
+      // the projects in - there is no rank field to renumber and no second copy
+      // to keep in step, so a move is one splice in the array every surface
+      // already reads. An index outside the list is clamped rather than refused:
+      // "move to the top" and "move to the bottom" stay valid after someone else
+      // added or removed a project.
+      if (project === undefined) return 'unknown_project'
+      if (typeof op.toIndex !== 'number' || !Number.isInteger(op.toIndex)) return 'invalid_field'
+      const from = board.projects.findIndex(entry => entry.id === op.projectId)
+      if (from < 0) return 'unknown_project'
+      const to = Math.max(0, Math.min(board.projects.length - 1, op.toIndex))
+      if (to === from) return null
+      const moved = board.projects.splice(from, 1)[0]
+      board.projects.splice(to, 0, moved)
+      return null
+    }
     case 'project.setMaterials': {
       // Project material is one free-text block: a caller writes the whole
       // thing, so every write replaces what was there instead of merging.

@@ -69,8 +69,15 @@ window.__ModuleLoader__.load({
     const COALESCED_OPS = ['task.patch', 'project.rename', 'project.setMaterials']
     /** Wait before a queued batch is sent, so a typing burst costs one request. */
     const FLUSH_DELAY_MS = 140
-    /** Wait after the last materials keystroke before the text is written to the Host. */
-    const MATERIALS_DEBOUNCE_MS = 600
+    /**
+     * Wait after the last materials keystroke before the text is written to the
+     * Host. This is deliberately a "you stopped writing" window rather than a
+     * "you paused for a moment" one: project material is prose, a save lands
+     * between two sentences, and every save is a whole block replaced. Leaving
+     * the field writes immediately (a blur is a finished thought), so the wait
+     * only costs anything while the box still has the caret.
+     */
+    const MATERIALS_DEBOUNCE_MS = 1200
     /** Retry delays after a transport failure, in milliseconds. */
     const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000]
     /** How often this surface checks the Host document without a live stream. */
@@ -136,6 +143,10 @@ const MEMORY_PAGE = 6
       'rail.new': '新建项目',
       'rail.create': '创建',
       'rail.missingName': '请先填写项目名称',
+      'rail.moveUp': '上移',
+      'rail.moveDown': '下移',
+      'rail.moveUpHint': '往上挪一格（项目栏用你排的顺序，不按新建时间）',
+      'rail.moveDownHint': '往下挪一格（项目栏用你排的顺序，不按新建时间）',
       'detail.empty': '左侧还没有项目。先在左侧新建一个项目，再往里添加子任务。',
       'detail.name': '项目名称',
       'detail.untitled': '未命名项目',
@@ -392,6 +403,10 @@ const MEMORY_PAGE = 6
       'rail.new': 'New project',
       'rail.create': 'Create',
       'rail.missingName': 'Enter a project name first',
+      'rail.moveUp': 'Move up',
+      'rail.moveDown': 'Move down',
+      'rail.moveUpHint': 'Move one place up (the rail keeps your order, not the order projects were created)',
+      'rail.moveDownHint': 'Move one place down (the rail keeps your order, not the order projects were created)',
       'detail.empty': 'No projects yet. Create one on the left, then add subtasks to it.',
       'detail.name': 'Project name',
       'detail.untitled': 'Untitled project',
@@ -782,7 +797,9 @@ const MEMORY_PAGE = 6
   text-align: left;
   cursor: pointer;
 }
-.dsh-board__project[data-active='true'] {
+/* The selected project's ground is the row, not the button: the two arrange
+   controls have to sit on the same card as the project they move. */
+.dsh-board__projectRow[data-active='true'] {
   background: var(--dsw-alias-interactive-bg-hover);
 }
 .dsh-board__projectTop {
@@ -1001,14 +1018,20 @@ const MEMORY_PAGE = 6
   font: inherit;
   font-size: 12px;
 }
+/* Commit is the deepest step of the board's own accent, not a black slab and not
+   a new hue. The palette here is blue / green / amber / red and nothing else that
+   belongs next to them (violet was tried and read as foreign), so "this is the
+   button the form is finally for" is the same blue as "move work on", one depth
+   darker and a weight heavier. The two blues are the only pair that share a hue:
+   commit at 15% fill / 46% edge against forward's 9% / 34%. */
 .dsh-board__primary {
   flex: none;
   height: 34px;
   padding: 0 14px;
-  border: 0;
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 46%, transparent);
   border-radius: 8px;
-  background: var(--dsw-alias-button-primary-fill);
-  color: var(--dsw-alias-label-primary-foreground);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 15%, transparent);
+  color: var(--dsw-alias-state-business-primary);
   font: inherit;
   font-size: 13px;
   line-height: 20px;
@@ -1233,29 +1256,33 @@ const MEMORY_PAGE = 6
   color: var(--dsw-alias-label-primary);
 }
 .dsh-board__primary:hover:not(:disabled) {
-  filter: brightness(1.06);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 64%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 22%, transparent);
 }
 .dsh-board__delete:hover {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-state-error-primary);
 }
-/* Destructive confirmation: only the dialog's accept button uses this. */
+/* Destructive confirmation: only the dialog's accept button uses this. It is a
+   red tint like every other control - a solid red slab would be the only opaque
+   block left on the page, and the dialog around it already says what it does. */
 .dsh-board__danger {
   flex: none;
   height: 34px;
   padding: 0 14px;
-  border: 0;
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 40%, transparent);
   border-radius: 8px;
-  background: var(--dsw-alias-state-error-primary);
-  color: #fff;
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 11%, transparent);
+  color: var(--dsw-alias-state-error-primary);
   font: inherit;
   font-size: 13px;
   line-height: 20px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
 }
 .dsh-board__danger:hover:not(:disabled) {
-  filter: brightness(1.06);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 58%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 18%, transparent);
 }
 .dsh-board__backdrop {
   position: fixed;
@@ -1402,9 +1429,6 @@ const MEMORY_PAGE = 6
     background: var(--dsw-alias-interactive-bg-hover);
     color: var(--dsw-alias-label-primary);
   }
-  .dsh-board__primary:hover {
-    background: var(--dsw-alias-button-primary-hover);
-  }
   .dsh-board__project:hover:not([data-active='true']) {
     background: var(--dsw-alias-interactive-bg-hover);
   }
@@ -1512,6 +1536,9 @@ const MEMORY_PAGE = 6
 }
 .dsh-board__project {
   position: relative;
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
   gap: 3px;
   padding: 9px 10px 9px 13px;
   border-radius: 10px;
@@ -1528,12 +1555,63 @@ const MEMORY_PAGE = 6
   background: transparent;
   transition: background-color 120ms ease;
 }
-.dsh-board__project[data-active='true'] {
+/* The row is the card, not the button: the two arrange controls have to sit on
+   the same ground as the project they move, and a control cannot live inside a
+   button. Selection colour therefore lives here. */
+.dsh-board__projectRow {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  border-radius: 10px;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+.dsh-board__projectRow[data-active='true'] {
   background: var(--dsw-alias-card-fill);
   box-shadow: inset 0 0 0 0.5px var(--dsw-alias-border-l2);
 }
-.dsh-board__project[data-active='true']::before {
+.dsh-board__projectRow[data-active='true'] .dsh-board__project::before {
   background: var(--dsw-alias-state-business-primary);
+}
+/* Arrange by hand: one control per direction, quiet until the row is hovered or
+   selected. They stay in the tab order at all times, so the rail can be arranged
+   without a mouse. Ends are disabled instead of clamping: a click that cannot
+   move anything should not look like it did. */
+.dsh-board__projectMove {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding-right: 3px;
+  opacity: 0.4;
+  transition: opacity 120ms ease;
+}
+.dsh-board__projectRow:hover .dsh-board__projectMove,
+.dsh-board__projectRow[data-active='true'] .dsh-board__projectMove,
+.dsh-board__projectRow:focus-within .dsh-board__projectMove {
+  opacity: 1;
+}
+.dsh-board__move {
+  width: 18px;
+  height: 17px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: 10px;
+  line-height: 15px;
+  cursor: pointer;
+}
+.dsh-board__move:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-board__move:disabled {
+  opacity: 0.3;
+  cursor: default;
 }
 .dsh-board__projectName {
   font-weight: 500;
@@ -1784,7 +1862,9 @@ const MEMORY_PAGE = 6
   .dsh-board__barFill,
   .dsh-board__task,
   .dsh-board__project,
-  .dsh-board__project::before {
+  .dsh-board__project::before,
+  .dsh-board__projectRow,
+  .dsh-board__projectMove {
     transition: none;
   }
 }
@@ -2549,6 +2629,97 @@ const MEMORY_PAGE = 6
   width: 100%;
   height: 26px;
 }
+
+/* ------------------------------------------------------------ button types
+   The board puts a lot of controls shoulder to shoulder, and they all used to
+   be the same grey outline: 通过 next to 打回, 全部落卡 next to 丢弃草案, 重试
+   next to 丢弃并采用 Host 版本. A control's job is now also its colour, so the
+   wrong one is recognised before its label is read:
+
+     commit        blue, one step deeper   what the form is finally for (创建 / 保存 /
+                                           全部落卡 / 添加子任务 / 撤销)
+     pass (green)  success tint             the board's own green light: 通过 on a card
+                                           waiting for review
+     forward (go)  blue, light tint         moves work on (派给会话 / 推进 / 重试 /
+                                           恢复 / 复查交付物 / 拆解子任务)
+     destructive   error tint               removes or replaces something (删除 / 打回 /
+                                           丢弃 / 清空回收站 / 导入 / 确认打回)
+     quiet         plain outline            cancel, fold, paging, export, archive
+
+   Commit and forward deliberately share the product's blue: the palette has no
+   other hue that belongs beside blue/green/red, and the two roles are told apart
+   by depth and weight (15% fill against 9%) rather than by a foreign colour.
+   Nothing here is an opaque slab - the dialog's accept included - because a page
+   of soft controls reads calmer and a single black block pulled the eye away
+   from the cards. Green is spent on one thing only (accepting), so a review card
+   reads as a red/green pair. Every colour comes from a theme token, so light and
+   dark both work; the icon controls carry the same colours at icon size: ×
+   removes, → moves on. */
+.dsh-board__ghost.dsh-board__ghost--go {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 34%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 9%, transparent);
+  color: var(--dsw-alias-state-business-primary);
+}
+.dsh-board__ghost.dsh-board__ghost--go:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 52%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 15%, transparent);
+  color: var(--dsw-alias-state-business-primary);
+}
+.dsh-board__ghost.dsh-board__ghost--pass {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 38%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent);
+  color: var(--dsw-alias-state-success-primary);
+}
+.dsh-board__ghost.dsh-board__ghost--pass:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 56%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 17%, transparent);
+  color: var(--dsw-alias-state-success-primary);
+}
+.dsh-board__ghost.dsh-board__ghost--danger {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 34%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent);
+  color: var(--dsw-alias-state-error-primary);
+}
+.dsh-board__ghost.dsh-board__ghost--danger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 52%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent);
+  color: var(--dsw-alias-state-error-primary);
+}
+/* The one create control in the rail is a commit too: same blue, one step deeper
+   than the forward tint, so the rail's only create action reads as the commit. */
+.dsh-board__railGrow {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 48%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 17%, transparent);
+  color: var(--dsw-alias-state-business-primary);
+}
+.dsh-board__railGrow:hover {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 66%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 24%, transparent);
+  color: var(--dsw-alias-state-business-primary);
+}
+/* × is the remove icon everywhere it appears (a card, a memory entry, a draft
+   item): it reads red before it is pointed at, and fills in on hover. */
+.dsh-board__delete {
+  color: var(--dsw-alias-state-error-primary);
+}
+.dsh-board__delete:hover {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent);
+  color: var(--dsw-alias-state-error-primary);
+}
+/* The review decision is what a review card waits for, so the two answers are
+   told apart by colour instead of two identical outlines. */
+.dsh-board__reviewActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dsh-board__reviewActions .dsh-board__ghost {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 11px;
+  line-height: 16px;
+}
 `
 
     /* ------------------------------------------------------------------ data */
@@ -3056,6 +3227,10 @@ const MEMORY_PAGE = 6
       // archive as it was before the write.
       const afterFlushRef = React.useRef([])
 
+      // Project material text this browser typed but the Host has not echoed
+      // back yet, per project. See adopt() for why the mirror needs it.
+      const heldMaterialsRef = React.useRef(new Map())
+
       const commit = React.useCallback((next) => {
         const serialized = serializeProjects(next)
         writeStored(serialized)
@@ -3083,12 +3258,38 @@ const MEMORY_PAGE = 6
 
       /**
        * Replace the mirror with a board the Host returned.
+       *
+       * The board is a photograph of the Host *before* this browser's unsent
+       * work. For the material box that is the difference between a calm
+       * autosave and a caret that jumps: the poll skips a queue that still has
+       * operations in it, but text sitting in the idle window is only in the
+       * mirror, so a poll landing there used to put the older text back into the
+       * box while the user was still typing in it. A project with a held text
+       * keeps that text; the hold ends as soon as a board arrives carrying
+       * exactly it (the write landed) or the project is gone, so a later write
+       * from anywhere else still wins.
        * @param board - Host board document.
        */
       const adopt = React.useCallback((board) => {
         if (board === null || typeof board !== 'object') return
         if (typeof board.revision === 'number' && isFinite(board.revision)) revisionRef.current = board.revision
-        const list = Array.isArray(board.projects) ? board.projects : []
+        const incoming = Array.isArray(board.projects) ? board.projects : []
+        let list = incoming
+        const held = heldMaterialsRef.current
+        if (held.size > 0) {
+          list = incoming.map((project) => {
+            if (!held.has(project.id)) return project
+            const text = held.get(project.id)
+            if (project.materials === text) {
+              held.delete(project.id)
+              return project
+            }
+            return { ...project, materials: text }
+          })
+          for (const id of Array.from(held.keys())) {
+            if (!incoming.some(project => project.id === id)) held.delete(id)
+          }
+        }
         const serialized = JSON.stringify({ version: DOC_VERSION, projects: list })
         writeStored(serialized)
         setRaw(serialized)
@@ -3345,6 +3546,14 @@ const MEMORY_PAGE = 6
         archived,
         loadArchive,
         setArchived,
+        /**
+         * Keep a project's material text locally until the Host echoes it back.
+         * @param projectId - the project the text belongs to.
+         * @param materials - the text as it stands in the box.
+         */
+        holdMaterials: (projectId, materials) => {
+          heldMaterialsRef.current.set(projectId, materials)
+        },
         /** Retry the work that a conflict left unsent. */
         retryStuck: () => {
           setStuck(0)
@@ -3354,6 +3563,9 @@ const MEMORY_PAGE = 6
         /** Drop the unsent work and take the Host's board as truth. */
         discardStuck: async () => {
           queueRef.current = []
+          // "Discard" means the Host wins, so the locally held material text goes
+          // with the rest of the unsent work.
+          heldMaterialsRef.current.clear()
           setStuck(0)
           try {
             const response = await fetch(HOST_STATE_PATH, { cache: 'no-store', headers: { accept: 'application/json' } })
@@ -3965,14 +4177,33 @@ const MEMORY_PAGE = 6
 
     /**
      * One project row in the left rail: color dot, name, and its subtask count
-     * with completion.
-     * @param props - the project, its selection state, and the select callback.
-     * @returns the row button element.
+     * with completion, plus the two controls that arrange the rail by hand.
+     *
+     * The row is not a button any more: a button cannot hold the move controls
+     * (a control inside a control is invalid and swallows its own clicks), so
+     * the row is a box and only the project itself is the select control.
+     * @param props - the project, its place in the rail, and the callbacks.
+     * @returns the row element.
      */
-    function ProjectRow({ project, active, t, onSelect }) {
+    function ProjectRow({ project, active, t, index, count, onSelect, onMove }) {
       const percent = projectPercent(project)
       const tone = projectTone(project)
-      return h('button', {
+      const move = (delta, label, hint, disabled) => h('button', {
+        type: 'button',
+        className: 'dsh-board__move',
+        'data-dir': delta < 0 ? 'up' : 'down',
+        disabled,
+        title: hint,
+        'aria-label': label,
+        // A move while the row is disabled would be a no-op anyway; not firing it
+        // keeps the rail from re-rendering on a click that does nothing.
+        onClick: () => { if (!disabled) onMove(project.id, index + delta) },
+      }, delta < 0 ? '\u2191' : '\u2193')
+      return h('div', {
+        className: 'dsh-board__projectRow',
+        'data-active': active ? 'true' : undefined,
+      },
+      h('button', {
         type: 'button',
         className: 'dsh-board__project',
         'data-active': active ? 'true' : undefined,
@@ -3983,7 +4214,10 @@ const MEMORY_PAGE = 6
         h('span', { className: 'dsh-board__dot', 'data-tone': tone, 'aria-hidden': true }),
         h('span', { className: 'dsh-board__projectName' }, project.name)),
       h('span', { className: 'dsh-board__projectMeta' },
-        String(project.tasks.length) + ' ' + t('rail.countUnit') + ' · ' + percent + '%'))
+        String(project.tasks.length) + ' ' + t('rail.countUnit') + ' · ' + percent + '%')),
+      h('div', { className: 'dsh-board__projectMove' },
+        move(-1, t('rail.moveUp'), t('rail.moveUpHint'), index === 0),
+        move(1, t('rail.moveDown'), t('rail.moveDownHint'), index === count - 1)))
     }
 
     /**
@@ -4344,14 +4578,18 @@ const MEMORY_PAGE = 6
         // for. Only a card in review pays for this row.
         inReview
           ? h('div', { className: 'dsh-board__reviewActions' },
+            // Accept is this board's own green light: green means the card is
+            // done, red means it goes back. A filled black commit would read as
+            // "just another primary" next to the red, and this is the one place
+            // the traffic-light metaphor is literal.
             h('button', {
               type: 'button',
-              className: 'dsh-board__ghost',
+              className: 'dsh-board__ghost dsh-board__ghost--pass',
               onClick: () => { actions.confirm() },
             }, t('task.confirmReview')),
             h('button', {
               type: 'button',
-              className: 'dsh-board__ghost',
+              className: 'dsh-board__ghost dsh-board__ghost--danger',
               onClick: () => { setRejecting(!rejecting) },
             }, t('task.rejectReview')))
           : null,
@@ -4383,7 +4621,7 @@ const MEMORY_PAGE = 6
               'aria-label': t('task.rejectReason'),
               onChange: (event) => { setReason(event.target.value) },
             }),
-            h('button', { type: 'button', className: 'dsh-board__primary', onClick: submitReject }, t('task.rejectSubmit')),
+            h('button', { type: 'button', className: 'dsh-board__danger', onClick: submitReject }, t('task.rejectSubmit')),
             h('button', { type: 'button', className: 'dsh-board__ghost', onClick: () => { setRejecting(false) } }, t('task.rejectCancel')))
           : null),
       expanded
@@ -4393,7 +4631,7 @@ const MEMORY_PAGE = 6
             !inReview && next !== '' && task.status !== 'review'
               ? h('button', {
                 type: 'button',
-                className: 'dsh-board__ghost',
+                className: 'dsh-board__ghost dsh-board__ghost--go',
                 title: t('task.advance'),
                 onClick: () => { actions.advance() },
               }, '\u2192')
@@ -4409,7 +4647,7 @@ const MEMORY_PAGE = 6
             task.status === 'failed'
               ? h('button', {
                 type: 'button',
-                className: 'dsh-board__ghost',
+                className: 'dsh-board__ghost dsh-board__ghost--go',
                 onClick: () => { actions.reopen() },
               }, t('task.reopen'))
               : null,
@@ -4432,7 +4670,9 @@ const MEMORY_PAGE = 6
               : null,
             h('button', {
               type: 'button',
-              className: 'dsh-board__ghost',
+              // Dispatch is the card's forward action: it carries the same tint
+              // as the other go-buttons, never the grey of a cancel.
+              className: 'dsh-board__ghost dsh-board__ghost--go',
               disabled: dispatchBusy || (task.sessionId === '' && !sessionsAvailable),
               // No tooltip on the everyday states: "dispatch" and "open" say what
               // they do. Only the archived case needs a word, because a disabled-
@@ -5054,7 +5294,7 @@ const MEMORY_PAGE = 6
             }, t('detail.copyProject')),
             h('button', {
               type: 'button',
-              className: 'dsh-board__ghost',
+              className: 'dsh-board__ghost dsh-board__ghost--danger',
               onClick: () => { actions.deleteProject() },
             }, t('detail.deleteProject'))),
           copying
@@ -5147,10 +5387,12 @@ const MEMORY_PAGE = 6
             placeholder: t('materials.placeholder'),
             'aria-label': t('materials.section'),
             onChange: (event) => { actions.setMaterials(event.target.value) },
+            // Leaving the box is a finished thought, not a pause: write now.
+            onBlur: () => { actions.saveMaterials() },
           }),
           h('button', {
             type: 'button',
-            className: 'dsh-board__ghost',
+            className: 'dsh-board__ghost dsh-board__ghost--go',
             onClick: () => { actions.recheck() },
           }, t('board.recheck'))),
         project.plan === null && !waitingForDraft
@@ -5230,7 +5472,7 @@ const MEMORY_PAGE = 6
                   }, t('plan.edit')),
                   h('button', {
                     type: 'button',
-                    className: 'dsh-board__ghost',
+                    className: 'dsh-board__ghost dsh-board__ghost--danger',
                     onClick: () => { actions.discardPlan() },
                   }, t('plan.discard'))),
               ]),
@@ -5253,7 +5495,9 @@ const MEMORY_PAGE = 6
             // an agent and let it come back as a draft instead of one card.
             h('button', {
               type: 'button',
-              className: 'dsh-board__ghost',
+              // Splitting spends the same input in a different way - it creates a
+              // Session - so it is a forward action, not a second "add".
+              className: 'dsh-board__ghost dsh-board__ghost--go',
               disabled: waitingForDraft || describeDraft.trim() === '',
               title: t('plan.splitHint'),
               onClick: splitTasks,
@@ -5327,7 +5571,7 @@ const MEMORY_PAGE = 6
                 h('span', { className: 'dsh-board__memoryText' }, record.task.title),
                 h('button', {
                   type: 'button',
-                  className: 'dsh-board__ghost',
+                  className: 'dsh-board__ghost dsh-board__ghost--go',
                   onClick: () => { actions.restoreTask(record.task.id) },
                 }, t('trash.restore')))))),
         h('div', { className: 'dsh-board__card' },
@@ -5384,7 +5628,7 @@ const MEMORY_PAGE = 6
                     h('span', { className: 'dsh-board__memoryText' }, task.title),
                     h('button', {
                       type: 'button',
-                      className: 'dsh-board__ghost',
+                      className: 'dsh-board__ghost dsh-board__ghost--go',
                       'aria-label': t('archive.restore'),
                       onClick: () => { actions.restoreTask(entry.projectId, task.id) },
                     }, t('archive.restore'))))))))))
@@ -5549,6 +5793,20 @@ const MEMORY_PAGE = 6
           sync.enqueue([{ type: 'task.claim', projectId: selectedProjectId, taskId, claim: next }])
         },
         archived: sync.archived,
+        // The rail's order is the order of the project list, locally and on the
+        // Host, so one move is one op. The index is clamped here too: the local
+        // list and the Host's can differ for a moment while a write is in flight.
+        moveProject: (projectId, toIndex) => {
+          const from = projects.findIndex(project => project.id === projectId)
+          if (from < 0) return
+          const to = Math.max(0, Math.min(projects.length - 1, toIndex))
+          if (to === from) return
+          const next = projects.slice()
+          const moved = next.splice(from, 1)[0]
+          next.splice(to, 0, moved)
+          commit(next)
+          sync.enqueue([{ type: 'project.move', projectId, toIndex: to }])
+        },
         renameProject: (value) => {
           if (selectedProjectId === '') return
           replaceProject(selectedProjectId, project => ({ ...project, name: value }))
@@ -5561,7 +5819,18 @@ const MEMORY_PAGE = 6
           const text = typeof value === 'string' ? value : ''
           const materials = text.length > MAX_MATERIALS_LENGTH ? text.slice(0, MAX_MATERIALS_LENGTH) : text
           replaceProject(selectedProjectId, project => ({ ...project, materials }))
+          // This text is the user's until the Host echoes it back; a poll landing
+          // inside the idle window must not put the older text back in the box.
+          sync.holdMaterials(selectedProjectId, materials)
           scheduleMaterialsWrite(selectedProjectId, materials)
+        },
+        // Leaving the field is the user saying the text is what they meant: send
+        // it now instead of waiting out the idle window.
+        saveMaterials: () => {
+          if (materialsTimerRef.current !== null) clearTimeout(materialsTimerRef.current)
+          materialsTimerRef.current = null
+          setMaterialsTyping(false)
+          flushMaterials()
         },
         // The draft becomes cards on the Host; it clears the plan there and the
         // adopted board removes the card here.
@@ -6264,7 +6533,9 @@ const MEMORY_PAGE = 6
               }, t('export.action')),
               h('button', {
                 type: 'button',
-                className: 'dsh-board__ghost',
+                // Import replaces the whole board - the confirmation says so, and
+                // the entry button carries the same red as the dialog's accept.
+                className: 'dsh-board__ghost dsh-board__ghost--danger',
                 onClick: () => {
                   const input = importRef.current
                   if (input !== null && typeof input.click === 'function') input.click()
@@ -6318,12 +6589,12 @@ const MEMORY_PAGE = 6
             h('span', null, fill(t('sync.conflictHint'), String(sync.stuck))),
             h('button', {
               type: 'button',
-              className: 'dsh-board__ghost',
+              className: 'dsh-board__ghost dsh-board__ghost--go',
               onClick: () => { sync.retryStuck() },
             }, t('sync.retry')),
             h('button', {
               type: 'button',
-              className: 'dsh-board__ghost',
+              className: 'dsh-board__ghost dsh-board__ghost--danger',
               onClick: () => {
                 askConfirm({
                   title: t('confirm.discard'),
@@ -6341,12 +6612,15 @@ const MEMORY_PAGE = 6
               h('span', { className: 'dsh-board__railTitle' }, t('rail.title')),
               h('span', { className: 'dsh-board__railCount' }, String(projects.length))),
             h('div', { className: 'dsh-board__railList' },
-                projects.map(project => h(ProjectRow, {
+                projects.map((project, index) => h(ProjectRow, {
                   key: project.id,
                   project,
                   t,
+                  index,
+                  count: projects.length,
                   active: selected !== null && project.id === selected.id,
                   onSelect: (id) => { setSelectedId(id) },
+                  onMove: (id, toIndex) => { actions.moveProject(id, toIndex) },
                 }))),
             h('form', { className: 'dsh-board__railForm', onSubmit: addProject },
               h('input', {

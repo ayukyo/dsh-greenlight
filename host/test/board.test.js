@@ -137,6 +137,44 @@ test('project operations: add, rename, setMaterials, remove, duplicate id', () =
   assert.equal(applyOp(board, { type: 'project.remove', projectId: 'p1' }), null, 'removing a missing project is a no-op')
 })
 
+test('project.move rearranges the rail and clamps nonsense indices', () => {
+  const board = emptyBoard()
+  for (const id of ['p1', 'p2', 'p3']) {
+    assert.equal(applyOp(board, { type: 'project.add', id, name: id }), null)
+  }
+  const order = () => board.projects.map(project => project.id).join(',')
+
+  // Moving is a place in the stored array: the document order is the rail order.
+  assert.equal(applyOp(board, { type: 'project.move', projectId: 'p3', toIndex: 0 }), null)
+  assert.equal(order(), 'p3,p1,p2')
+  assert.equal(applyOp(board, { type: 'project.move', projectId: 'p3', toIndex: 2 }), null)
+  assert.equal(order(), 'p1,p2,p3')
+
+  // Both ends clamp instead of failing, so "to the top / to the bottom" survives
+  // another writer adding or removing a project in between.
+  assert.equal(applyOp(board, { type: 'project.move', projectId: 'p1', toIndex: 99 }), null)
+  assert.equal(order(), 'p2,p3,p1')
+  assert.equal(applyOp(board, { type: 'project.move', projectId: 'p1', toIndex: -4 }), null)
+  assert.equal(order(), 'p1,p2,p3')
+
+  // Moving where it already is reports success and changes nothing.
+  const untouched = board.projects
+  assert.equal(applyOp(board, { type: 'project.move', projectId: 'p1', toIndex: 0 }), null)
+  assert.equal(board.projects, untouched, 'a no-op move must not rewrite the array')
+
+  // Bad input is refused, and a refused move leaves the order alone.
+  assert.equal(applyOp(board, { type: 'project.move', projectId: 'nope', toIndex: 0 }), 'unknown_project')
+  assert.equal(applyOp(board, { type: 'project.move', projectId: 'p1', toIndex: '1' }), 'invalid_field')
+  assert.equal(applyOp(board, { type: 'project.move', projectId: 'p1', toIndex: 1.5 }), 'invalid_field')
+  assert.equal(applyOp(board, { type: 'project.move', projectId: 'p1' }), 'invalid_field')
+  assert.equal(order(), 'p1,p2,p3')
+
+  // The order has to survive a save and a reload, or the rail would forget the
+  // arrangement on the next Host restart.
+  const reloaded = normalizeBoard(JSON.parse(JSON.stringify(board)))
+  assert.equal(reloaded.projects.map(project => project.id).join(','), 'p1,p2,p3')
+})
+
 test('project.setMaterials truncates a long text and refuses a non-string', () => {
   const board = emptyBoard()
   assert.equal(applyOp(board, { type: 'project.add', id: 'p1', name: 'Alpha' }), null)

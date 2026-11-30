@@ -177,6 +177,32 @@ function rerender() {
   } while (dirty && guard < 40)
 }
 
+/**
+ * Tear the mounted page down the way a real unmount does: run every effect
+ * cleanup it registered.
+ *
+ * Without this the previous test's page keeps living - its poll interval and
+ * live stream keep fetching, and an adopt from that older instance writes the
+ * localStorage mirror without the current page's uncommitted text. That is a
+ * page reading its neighbour's state, not a product behaviour, so a test that
+ * asserts on unsent text has to start from one page at a time.
+ */
+function unmountRoot() {
+  if (rootElement === null) return
+  for (const instance of instances.values()) {
+    for (const index of instance.effects || []) {
+      const cleanup = instance.hooks[index + ':cleanup']
+      if (typeof cleanup !== 'function') continue
+      try {
+        cleanup()
+      } catch (error) {
+        /* one broken cleanup must not leave the rest of the page polling */
+      }
+    }
+  }
+  rootElement = null
+}
+
 function collectText(node, sink) {
   if (node === null || node === undefined) return sink
   if (Array.isArray(node)) {
@@ -860,9 +886,10 @@ const fakeCtx = {
 
   const settle = ms => new Promise(resolve => setTimeout(resolve, ms === undefined ? 320 : ms))
   const mount = async (options) => {
-    // Let the previous mounted page flush and settle its pending queue first:
-    // its timer would otherwise fire after the fake Host was reset and write
-    // into the next test's fresh board.
+    // Take the previous page down first and let whatever it still owed the
+    // network go out against the Host it belongs to: its timer would otherwise
+    // fire after the fake Host was reset and write into the next test's board.
+    unmountRoot()
     await settle(600)
     storage.clear()
     instances.clear()
@@ -962,12 +989,14 @@ const fakeCtx = {
   const burstText = 'docs/需求.md\n先评审再实现\nhttps://example.test/api'
   check('the box shows the latest text', byAria('项目资料').props.value === burstText, JSON.stringify(byAria('项目资料').props.value))
   const materialsSentBefore = sentOps.filter(op => op.type === 'project.setMaterials').length
+  // The idle window is long on purpose ("you stopped writing", not "you paused"):
+  // a quarter of a second into a sentence nothing may have left the page.
   await settle(250)
   check('nothing is sent while the typing continues',
     sentOps.filter(op => op.type === 'project.setMaterials').length === materialsSentBefore,
     JSON.stringify(sentOps.map(op => op.type)))
   check('the card says it is still typing', textOf().includes('输入中…'), textOf().slice(0, 240))
-  await settle(700)
+  await settle(1150)
   const materialsOps = sentOps.filter(op => op.type === 'project.setMaterials')
   check('one materials op covers the whole burst', materialsOps.length === 1, JSON.stringify(sentOps.map(op => op.type)))
   check('the op carries the latest text', materialsOps.length === 1 && materialsOps[0].materials === burstText, JSON.stringify(materialsOps[0]))
@@ -980,14 +1009,14 @@ const fakeCtx = {
 
   // Clearing the text is a normal write: an empty string clears the materials.
   change(byAria('项目资料'), '')
-  await settle(800)
+  await settle(1400)
   check('clearing stores an empty text', stored().projects[0].materials === '', JSON.stringify(stored().projects[0].materials))
   check('the host also cleared the text', hostState.board.projects[0].materials === '', JSON.stringify(hostState.board.projects[0].materials))
   check('clearing is one more materials op', sentOps.filter(op => op.type === 'project.setMaterials').length === 2, JSON.stringify(sentOps.map(op => op.type)))
 
   // Leave a text behind so the rest of the run can prove it survives edits.
   change(byAria('项目资料'), '先评审再实现')
-  await settle(800)
+  await settle(1400)
   check('the final materials text reached the host', hostState.board.projects[0].materials === '先评审再实现', JSON.stringify(hostState.board.projects[0].materials))
   check('the box shows exactly what the project stores',
     byAria('项目资料').props.value === stored().projects[0].materials,
@@ -2383,7 +2412,8 @@ console.log('\n[46] a version-11 browser mirror migrates to the materials text')
   submit(formOf(byAria('新建项目')))
   change(byAria('项目资料'), '乙的说明')
   const materialsOpsBeforePair = sentOps.filter(op => op.type === 'project.setMaterials').length
-  await settle(900)
+  // The idle window is a "stopped writing" wait, so this has to outlast it.
+  await settle(1500)
   const twoMaterials = hostState.board.projects.map(project => ({ name: project.name, materials: project.materials }))
   check('both projects keep their own materials text',
     twoMaterials.some(entry => entry.name === '甲资料项目' && entry.materials === '甲的说明')
@@ -3649,6 +3679,319 @@ console.log('\n[46] a version-11 browser mirror migrates to the materials text')
       mode: hostState.board.projects[0].acceptanceMode,
       layers: hostState.board.projects[0].requiredLayers,
     }))
+
+  console.log('\n[66] every control\'s job is also its colour')
+  // The board puts a lot of controls shoulder to shoulder, so two that do
+  // different things must not be the same grey outline: a commit is filled, a
+  // forward action is tinted business, a destructive one is tinted red, and
+  // everything that only moves around stays quiet. This scene pins that mapping
+  // on the render tree, plus the CSS vocabulary it relies on - the colours
+  // themselves are the theme's own tokens, so a token rename cannot silently
+  // leave a control uncoloured.
+  const typesSeed = hostBoard.normalizeBoard({
+    version: 12,
+    revision: 420,
+    updatedAt: new Date().toISOString(),
+    projects: [{
+      id: 'p-types',
+      name: '按钮配色',
+      acceptanceMode: 'auto',
+      acceptanceRules: {
+        requireEvidence: true,
+        requireDeliverables: false,
+        verifyDeliverables: false,
+        requireSession: false,
+        blockOnDebt: false,
+      },
+      requiredLayers: [],
+      rootDir: '',
+      materials: '按钮配色检查',
+      memory: [],
+      trash: [],
+      plan: {
+        id: 'plan-types',
+        summary: '两步走',
+        items: [{ title: '第一步', note: '' }, { title: '第二步', note: '' }],
+      },
+      tasks: [
+        { id: 't-types-review', title: '待验收的卡', status: 'review', progress: 100, requireHuman: true, evidence: '做完了' },
+        { id: 't-types-todo', title: '待办的卡', status: 'todo', progress: 0 },
+      ],
+    }],
+  })
+  await mount({ seedHost: typesSeed })
+  await waitFor(() => stored() !== null && stored().projects.length === 1, 'the seeded board to load')
+
+  const classesOf = element => (element === undefined || element === null || typeof element.props.className !== 'string'
+    ? ''
+    : element.props.className)
+  const hasClass = (element, className) => classesOf(element).split(' ').indexOf(className) >= 0
+  const buttonWithText = (root, text) => findIn(root, element => element.type === 'button' && childText(element) === text)
+
+  const typesReviewCard = cardOf('待验收的卡')
+  const reviewRow = typesReviewCard === null
+    ? undefined
+    : findIn(typesReviewCard, element => element.props && element.props.className === 'dsh-board__reviewActions')
+  const acceptButton = reviewRow === undefined ? undefined : buttonWithText(reviewRow, '通过')
+  const typesRejectButton = reviewRow === undefined ? undefined : buttonWithText(reviewRow, '打回')
+  check('the review decision is one row, not two elements that touch', reviewRow !== undefined,
+    typesReviewCard === null ? 'no review card' : textOf().slice(0, 200))
+  check('accept is the green light, not a generic commit',
+    hasClass(acceptButton, 'dsh-board__ghost--pass') && classesOf(acceptButton).indexOf('dsh-board__primary') < 0,
+    classesOf(acceptButton))
+  check('reject carries the destructive tint', hasClass(typesRejectButton, 'dsh-board__ghost--danger'), classesOf(typesRejectButton))
+  check('the two review answers do not share a class', classesOf(acceptButton) !== classesOf(typesRejectButton),
+    JSON.stringify([classesOf(acceptButton), classesOf(typesRejectButton)]))
+
+  check('adding a subtask is a commit',
+    classesOf(byButtonText('添加子任务')) === 'dsh-board__primary', classesOf(byButtonText('添加子任务')))
+  check('splitting a subtask is a forward action',
+    hasClass(byButtonText('拆解子任务'), 'dsh-board__ghost--go'), classesOf(byButtonText('拆解子任务')))
+  check('applying the draft is a commit',
+    classesOf(byButtonText('全部落卡')) === 'dsh-board__primary', classesOf(byButtonText('全部落卡')))
+  check('editing the draft stays quiet',
+    classesOf(byButtonText('编辑草案')) === 'dsh-board__ghost', classesOf(byButtonText('编辑草案')))
+  check('discarding the draft is destructive',
+    hasClass(byButtonText('丢弃草案'), 'dsh-board__ghost--danger'), classesOf(byButtonText('丢弃草案')))
+  check('deleting the project is destructive',
+    hasClass(byButtonText('删除项目'), 'dsh-board__ghost--danger'), classesOf(byButtonText('删除项目')))
+  check('copying the project stays quiet',
+    classesOf(byButtonText('复制项目')) === 'dsh-board__ghost', classesOf(byButtonText('复制项目')))
+  check('the rail create control takes the commit fill',
+    classesOf(byButtonText('+')) === 'dsh-board__railGrow', classesOf(byButtonText('+')))
+
+  openCard('待办的卡')
+  const todoCard = cardOf('待办的卡')
+  const advanceButton = todoCard === null ? undefined : buttonWithText(todoCard, '\u2192')
+  const backButton = todoCard === null ? undefined : buttonWithText(todoCard, '\u2190')
+  const dispatchButton = todoCard === null ? undefined : buttonWithText(todoCard, '派给会话')
+  check('dispatch is a forward action', hasClass(dispatchButton, 'dsh-board__ghost--go'), classesOf(dispatchButton))
+  check('advancing is a forward action', hasClass(advanceButton, 'dsh-board__ghost--go'), classesOf(advanceButton))
+  check('stepping back stays quiet', classesOf(backButton) === 'dsh-board__ghost', classesOf(backButton))
+  // The delete × keeps its one class name (tests and the layout rules above read
+  // it by that name); its colour comes from the stylesheet, so assert that.
+  const deleteRule = (() => {
+    const at = source.lastIndexOf('.dsh-board__delete {')
+    if (at < 0) return ''
+    const open = source.indexOf('{', at)
+    const close = source.indexOf('}', open)
+    return open < 0 || close < 0 ? '' : source.slice(open + 1, close)
+  })()
+  check('the delete icon is red at rest, not only on hover',
+    deleteRule.indexOf('state-error-primary') >= 0, deleteRule)
+
+  const ruleBody = (selector) => {
+    const at = source.lastIndexOf(selector)
+    if (at < 0) return ''
+    const open = source.indexOf('{', at)
+    const close = source.indexOf('}', open)
+    return open < 0 || close < 0 ? '' : source.slice(open + 1, close)
+  }
+  const goRule = ruleBody('.dsh-board__ghost.dsh-board__ghost--go {')
+  const passRule = ruleBody('.dsh-board__ghost.dsh-board__ghost--pass {')
+  const dangerRule = ruleBody('.dsh-board__ghost.dsh-board__ghost--danger {')
+  check('the forward type is a business tint over the theme token',
+    goRule.indexOf('state-business-primary') >= 0 && goRule.indexOf('color-mix') >= 0, goRule)
+  check('the accept type is a success tint over the theme token',
+    passRule.indexOf('state-success-primary') >= 0 && passRule.indexOf('color-mix') >= 0, passRule)
+  check('the destructive type is an error tint over the theme token',
+    dangerRule.indexOf('state-error-primary') >= 0 && dangerRule.indexOf('color-mix') >= 0, dangerRule)
+  // One selector can be declared more than once (a base rule plus a later polish
+// pass), so a role is "painted" when any of its declarations carries both the
+// token and a color-mix - checking only the last one would test the polish.
+  const bodiesOf = (selector) => {
+    const bodies = []
+    let at = source.indexOf(selector)
+    while (at >= 0) {
+      const open = source.indexOf('{', at)
+      const close = source.indexOf('}', open)
+      if (open >= 0 && close > open) bodies.push(source.slice(open + 1, close))
+      at = source.indexOf(selector, at + selector.length)
+    }
+    return bodies
+  }
+  const paints = (selector, token) => bodiesOf(selector)
+    .some(body => body.indexOf(token) >= 0 && body.indexOf('color-mix') >= 0)
+  // The accent fill of one role, read from its `background:` line: commit and
+  // forward are the same blue on purpose, so the depth is what keeps them apart.
+  const accentFill = (selector) => {
+    for (const body of bodiesOf(selector)) {
+      const match = /background: color-mix\(in srgb, var\(--dsw-alias-state-business-primary\) (\d+)%, transparent\)/.exec(body)
+      if (match !== null) return Number(match[1])
+    }
+    return -1
+  }
+  const commitFill = accentFill('.dsh-board__primary {')
+  const goFill = accentFill('.dsh-board__ghost--go {')
+  check('the commit type is the product blue, deeper than the forward tint',
+    commitFill > goFill && goFill > 0, JSON.stringify({ commitFill, goFill }))
+  check('the rail create control is the same commit blue',
+    accentFill('.dsh-board__railGrow {') >= commitFill, JSON.stringify({
+      railFill: accentFill('.dsh-board__railGrow {'),
+      commitFill,
+    }))
+  check('the dialog accept is a tint too, not an opaque slab',
+    paints('.dsh-board__danger {', 'state-error-primary'), JSON.stringify(bodiesOf('.dsh-board__danger {')))
+  // The product rule the user asked for: no button may be an opaque fill. The
+  // theme's filled-button token is the black slab, so its absence is the guard.
+  check('no control paints an opaque theme fill',
+    source.indexOf('button-primary-fill') < 0 && source.indexOf('button-primary-hover') < 0,
+    JSON.stringify({
+      fill: source.indexOf('button-primary-fill'),
+      hover: source.indexOf('button-primary-hover'),
+    }))
+  check('the review answers are laid out with a gap',
+    ruleBody('.dsh-board__reviewActions {').indexOf('display: flex') >= 0,
+    ruleBody('.dsh-board__reviewActions {'))
+  // A modifier in the markup with no rule behind it would be a control that
+  // silently kept the quiet outline: every type used must be defined.
+  const ghostTypes = Array.from(new Set(source.match(/dsh-board__ghost--[a-z]+/g) || []))
+  const undefinedTypes = ghostTypes.filter(type => source.indexOf('.' + type) < 0)
+  check('every ghost type the markup uses is defined in the stylesheet',
+    ghostTypes.length >= 2 && undefinedTypes.length === 0,
+    JSON.stringify({ ghostTypes, undefinedTypes }))
+
+  console.log('\n[67] the project rail is arranged by hand')
+  const orderSeed = hostBoard.normalizeBoard({
+    version: 12,
+    revision: 500,
+    projects: [
+      { id: 'p-a', name: '甲项目', materials: '', tasks: [], memory: [], trash: [] },
+      { id: 'p-b', name: '乙项目', materials: '', tasks: [], memory: [], trash: [] },
+      { id: 'p-c', name: '丙项目', materials: '', tasks: [], memory: [], trash: [] },
+    ],
+  })
+  await mount({ seedHost: orderSeed })
+  await settle(300)
+
+  const railRows = () => byClassName('dsh-board__projectRow')
+  const movesOf = index => descendants(railRows()[index], [])
+    .filter(element => String((element.props || {}).className || '') === 'dsh-board__move')
+  const namesOf = () => stored().projects.map(project => project.name).join(',')
+  const hostNamesOf = () => hostState.board.projects.map(project => project.name).join(',')
+
+  check('the rail lists the projects in the order the Host stores',
+    railRows().length === 3 && namesOf() === '甲项目,乙项目,丙项目', namesOf())
+  check('every row carries an up and a down control', movesOf(0).length === 2, String(movesOf(0).length))
+  check('the first row cannot move up', movesOf(0)[0].props.disabled === true)
+  check('a middle row can move both ways',
+    movesOf(1)[0].props.disabled === false && movesOf(1)[1].props.disabled === false)
+  check('the last row cannot move down', movesOf(2)[1].props.disabled === true)
+  check('the controls name their direction',
+    movesOf(0)[0].props['aria-label'] === '上移' && movesOf(0)[1].props['aria-label'] === '下移',
+    JSON.stringify([movesOf(0)[0].props['aria-label'], movesOf(0)[1].props['aria-label']]))
+
+  const movesBefore = sentOps.filter(op => op.type === 'project.move').length
+  click(movesOf(0)[1])
+  await settle(400)
+  check('the rail moves the project at once', namesOf() === '乙项目,甲项目,丙项目', namesOf())
+  check('the Host stores the new order', hostNamesOf() === '乙项目,甲项目,丙项目', hostNamesOf())
+  const sentMoves = sentOps.filter(op => op.type === 'project.move')
+  check('the move is one op carrying the target place',
+    sentMoves.length === movesBefore + 1
+    && sentMoves[sentMoves.length - 1].projectId === 'p-a'
+    && sentMoves[sentMoves.length - 1].toIndex === 1,
+    JSON.stringify(sentMoves))
+
+  // The rail keeps the selection on the project, not on the place it used to sit.
+  check('the moved project stays selected', textOf().includes('甲项目'), textOf().slice(0, 240))
+
+  click(movesOf(1)[0])
+  await settle(400)
+  check('moving it back restores the stored order', hostNamesOf() === '甲项目,乙项目,丙项目', hostNamesOf())
+
+  // An end control is disabled, and pressing it anyway moves nothing.
+  const movesBeforeDisabled = sentOps.filter(op => op.type === 'project.move').length
+  click(movesOf(0)[0])
+  await settle(200)
+  check('a disabled control moves nothing',
+    hostNamesOf() === '甲项目,乙项目,丙项目'
+    && sentOps.filter(op => op.type === 'project.move').length === movesBeforeDisabled,
+    hostNamesOf())
+
+  console.log('\n[68] an autosave that does not fight the caret')
+  // A live revision stream lets the page be handed a Host board at a chosen
+  // moment instead of waiting out the poll interval, which is exactly when the
+  // "cursor jumps while typing" bug showed up: the board carries the text the
+  // Host had before the debounced write landed.
+  const streams = []
+  function FakeEventStream(url) {
+    this.url = url
+    this.handlers = {}
+    streams.push(this)
+  }
+  FakeEventStream.prototype.addEventListener = function (type, handler) { this.handlers[type] = handler }
+  FakeEventStream.prototype.close = function () { this.closed = true }
+  global.EventSource = FakeEventStream
+
+  const caretSeed = hostBoard.normalizeBoard({
+    version: 12,
+    revision: 600,
+    projects: [{ id: 'p-guard', name: '资料守卫', materials: '第一段', tasks: [], memory: [], trash: [] }],
+  })
+  streams.length = 0
+  await mount({ seedHost: caretSeed })
+  await settle(300)
+
+  const boxValue = () => {
+    const box = byAria('项目资料')
+    return box === null ? null : box.props.value
+  }
+  const hostMaterials = () => {
+    const project = hostState.board.projects.find(entry => entry.id === 'p-guard')
+    return project === undefined ? null : project.materials
+  }
+  check('the page follows the Host through a live stream', streams.length === 1, String(streams.length))
+  check('the seeded material text is on screen', boxValue() === '第一段', JSON.stringify(boxValue()))
+
+  // Typing inside the idle window: the box has the new text, the Host still has
+  // the old one, so this is the window a poll used to step into.
+  change(byAria('项目资料'), '第一段\n第二段')
+  check('the edit is in the box at once', boxValue() === '第一段\n第二段', JSON.stringify(boxValue()))
+  // "Less sensitive" is a behaviour, not a number: most of a second into the
+  // next sentence the page still has not written anything. A save that fires
+  // here is the one that lands between two words and moves the caret.
+  await settle(700)
+  check('nothing is written while the sentence is still going',
+    hostMaterials() === '第一段', JSON.stringify(hostMaterials()))
+  check('the box still has the whole edit', boxValue() === '第一段\n第二段', JSON.stringify(boxValue()))
+
+  // Another writer bumps the revision in the middle of the sentence.
+  hostState.board = hostBoard.applyOps(hostState.board,
+    [{ type: 'project.add', id: 'p-elsewhere', name: '别处新建' }]).board
+  streams[0].handlers.revision()
+  await settle(150)
+  await flush()
+  check('the board does follow the other writer', textOf().includes('别处新建'), textOf().slice(0, 300))
+  check('the text being typed is still in the box', boxValue() === '第一段\n第二段', JSON.stringify(boxValue()))
+  check('the mirror kept the typed text too',
+    stored().projects.find(project => project.id === 'p-guard').materials === '第一段\n第二段',
+    JSON.stringify(stored().projects.map(project => project.materials)))
+
+  // The debounced write lands and the Host echoes it; only then does the hold end.
+  await settle(1300)
+  await flush()
+  check('the typed text reached the Host', hostMaterials() === '第一段\n第二段', JSON.stringify(hostMaterials()))
+  check('the box shows exactly what the Host now stores', boxValue() === hostMaterials(), JSON.stringify(boxValue()))
+
+  // With nothing pending, a later write from anywhere else is adopted as usual:
+  // the guard must not pin the text forever.
+  hostState.board = hostBoard.applyOps(hostState.board,
+    [{ type: 'project.setMaterials', projectId: 'p-guard', materials: 'Host 改写' }]).board
+  streams[0].handlers.revision()
+  await settle(150)
+  await flush()
+  check('a later Host write wins once nothing is pending', boxValue() === 'Host 改写', JSON.stringify(boxValue()))
+
+  // Leaving the field is a finished thought: write now instead of waiting.
+  change(byAria('项目资料'), 'Host 改写\n加一句')
+  byAria('项目资料').props.onBlur()
+  await settle(300)
+  check('leaving the field saves without waiting out the window',
+    hostMaterials() === 'Host 改写\n加一句', JSON.stringify(hostMaterials()))
+  check('the card settles to saved after the blur', textOf().includes('已保存'), textOf().slice(0, 240))
+
+  delete global.EventSource
 
   console.log('\n' + (failures === 0 ? 'ALL ' + checks + ' CHECKS PASSED' : failures + ' of ' + checks + ' CHECKS FAILED'))
   process.exit(failures === 0 ? 0 : 1)

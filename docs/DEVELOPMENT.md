@@ -18,6 +18,7 @@
 ## 数据模型（文档版本 v12）
 
 - `project`：`acceptanceMode` + `acceptanceRules`（含 `blockOnDebt`）+ `requiredLayers` + `gates` + `anchor` + `rootDir` + `materials` + `plan` + `tasks` + `memory` + `trash`
+- **项目顺序就是 `board.projects` 数组顺序**：没有 `order` / `rank` 字段要维护，`project.move` 就是一次 splice；`project.add` 追加到末尾
 - `task`：`status`（`backlog` / `todo` / `running` / `review` / `done` / `failed`）、`progress`、`sessionId`、`workspaceId`、`contextSentAt`、`claims`、`acceptance`、`verification`、`nextAction`、`events`
 - 旧版本文档在 `normalize*` 里就地迁移，写回时已经是当前版本；不要再加"读到旧版本就报错"的分支
 
@@ -29,8 +30,27 @@
 - **草案「全部落卡」进「待规划」**；**复制项目的子任务也重置为「待规划」**——确认 ≠ 开跑，拖到「待办」才进自动派发队列
 - **「拆解子任务」每次点击新建一个会话**发提示词，草案由看板轮询（4 秒 / SSE `revision`）自动取回
 - **「项目资料」= 所有子任务共享的提示词**：派活与拆解的提示词都会整段带上它
+- **项目资料的自动保存是「停手再存」**：最后一次输入后 `MATERIALS_DEBOUNCE_MS`（1200ms）才写，
+  离开输入框（blur）立刻写。资料是整段散文、一次写回整块文本，所以宁可晚一点也不要落在句子中间
+- **项目栏的顺序是用户自己排的**：每个项目行右侧一上一下两个箭头，界面上到顶/到底就是禁用态；
+  写的是 `project.move`（`projectId` + `toIndex`），Host 端对越界索引夹取到合法范围，好让别的调用方
+  「移到最前/最后」在别人增删项目之后仍然成立；没有创建时间排序，别加回来
 - **验收方式是一个三档下拉**：全自动 / 自动+未验证转人工 / 全部人工（存储上仍是 `acceptanceMode` + `blockOnDebt` 两个字段，一次点击同写）
 - **卡片上不显示百分比数字**：进度只由执行会话上报，折叠卡上是一条无数字的细条
+- **按钮按「这一下做什么」分类上色**，只有五类，新增按钮必须落进其中一类，不要临时发明颜色：
+  - 提交 = 主色深一档淡底 `.dsh-board__primary`（创建 / 保存 / 全部落卡 / 添加子任务 / 创建副本 / 撤销）：淡底 15%、边框 46%
+  - 通过 = 绿色淡底 `.dsh-board__ghost--pass`（**只有**验收的「通过」）——这个看板叫「绿灯」，绿=放行，所以它不用主色，
+    而是和红色的「打回」配成一对；绿色只用在放行这一件事上，别处不许借
+  - 前进 = 主色淡底 `.dsh-board__ghost--go`（派给会话 / 推进 → / 拆解子任务 / 复查交付物 / 重试 / 恢复 / 重新打开）：淡底 9%、边框 34%
+  - 破坏 = 红色淡底 `.dsh-board__ghost--danger`（删除项目 / 打回 / 丢弃草案 / 丢弃并采用 Host 版本 / 清空回收站 / 导入），
+    以及图标 `.dsh-board__delete`（× 本身就是"移除"，静止即红）；破坏性的确认按钮用淡红 `.dsh-board__danger`（含「确认打回」）
+  - 其余保持中性描边 `.dsh-board__ghost`（取消 / 收起 / 翻页 / 导出 / 归档 / 编辑草案 / 复制项目 / ← 退回），
+    以及同一类的中性图标 `.dsh-board__move`（项目栏的上移/下移箭头：只挪位置，不算推进工作）
+  - **提交与前进共用同一个蓝**，靠深度和字重分开（15% vs 9%）：主题色板里只有 blue / green / amber / red 四个语义色，
+    紫（`state-done-primary`）与插件不协调、实心黑块又太抢眼，两者都试过被否，所以别再引入
+  - **任何按钮都不做不透明实心块**（对话框的确认按钮也是淡底），颜色一律取主题 token
+    （`state-business-primary` / `state-success-primary` / `state-error-primary`）+ `color-mix` 淡底，明暗主题都成立；
+    客户端校验 `[66]` 会断言映射关系、断言"提交比前进更浓"、并检查"markup 里出现的每个类型样式表里都有规则"和"没有实心填充"
 - 卡片详情里「阻塞」「需要我验收」是决策闸，不是装饰，各自带悬浮说明
 
 ## 实机验证
@@ -55,6 +75,13 @@ POST http://127.0.0.1:9540/greenlight/ops
 
 - **测试里的假 React**：`useEffect` 只在挂载时跑一次，不随依赖重跑 → 派生状态不要依赖 effect，直接从数据推导（例：拆解等待态用 `splitting && plan === null`）
 - **客户端 flush 的 revision 竞态**：POST 响应在队列非空时不会 `adopt`，`revisionRef` 不更新，连发两个 op 会撞 409 然后重发；测试里要留足等待，别用固定短等待断言最终状态（用 `waitFor` 轮询要断言的状态）
+- **客户端校验里 `mount()` 会先卸载上一页**：跑上一页 effect 的 cleanup（停轮询、关 SSE、把待写的资料冲出去）。
+  以前不卸载，老页面的轮询会继续往 `localStorage` 镜像里写「没有本地覆盖」的 board，「没保存的文本还在不在」
+  这类断言就会随机失败——看着像产品 bug，其实是两页同时在跑
+- **`adopt` 会把「还没写回 Host 的本地编辑」盖掉**：轮询只跳过「队列非空」，而项目资料躺在 debounce 窗口里时队列是空的 →
+  一次 `revision` 轮询就会把旧文本塞回输入框，表现就是「打着字光标跳」。所以资料文本在 `adopt` 里由 `heldMaterialsRef`
+  保护（Host 回显一模一样的文本才释放；项目消失、`discardStuck` 也会释放）。动 `adopt` 时别把这段保护丢了，
+  客户端校验 `[68]` 会先打字、再让另一个写者推一次 revision 来验它
 - **假 Host 的种子要先 `normalizeBoard`**：`mount({ seedHost })` 把文档原样交给宿主层，而真实路由读盘时会规范化。手写的瘦种子常缺 `task.deliverables` 之类的字段：带子任务的复制会读取它并在宿主层抛错，客户端只看到网络失败、一直重试，断言永远等不到副本。种子先过一次 `hostBoard.normalizeBoard(...)`
 - **客户端 `normalizeProject` 比宿主瘦**：没有 `gates`、`anchor` 的时间戳等字段 → 读之前必须容错
 - **DSH 的 `SessionSummary` 没有 `archived` 字段**，归档的会话仍在列表里；权威归档集合是 `workspaces.list.getSnapshot().archivedSessionIds`

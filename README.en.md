@@ -86,7 +86,20 @@ Humans stop reviewing everything and start handling exceptions. That is the gree
 
 **Everyday use**
 - Six columns with drag and drop, search/filter, priority, due date, tags, templates
+- **A control is coloured by what it does, and nothing is a solid block**: a deeper tint of the
+  accent means commit (create, save, apply, add), green means pass (only the review card's Accept —
+  this board is called green light, so green is the go), a light accent tint means move work on
+  (dispatch, advance, retry, restore), red means remove or overwrite (delete, discard, reject,
+  import), and everything that only moves around keeps the plain outline (cancel, fold, paging,
+  export) — two buttons side by side no longer look the same, and Accept/Reject read as a red-green
+  pair
 - 8-second undo and a 7-day trash; every delete, archive, import and purge asks first
+- **The project rail keeps your order**: an up and a down control on every project row, and that
+  order is the board's order (the project list itself, not creation time) — it survives a reload,
+  another window, a restart
+- **Project material is written when you stop, not on every keystroke**: a beat after the last
+  character, or when the field loses focus, so a save never lands mid-sentence and the caret stays
+  where it was (even while someone else edits the same board)
 - Archive to a separate cold-storage file, restorable at any time
 - Chinese and English UI, SSE live updates, JSON import/export
 
