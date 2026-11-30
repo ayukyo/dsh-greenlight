@@ -2812,6 +2812,31 @@ console.log('\n[46] a version-11 browser mirror migrates to the materials text')
   const richBar = findIn(richCard, element => element.props && element.props.className === 'dsh-board__barFill')
   check('a card with progress draws its bar while folded', richBar !== undefined, textOf().slice(0, 200))
   check('the folded bar carries the percentage', richBar !== undefined && richBar.props.style.width === '40%', richBar && JSON.stringify(richBar.props.style))
+  // The two arrows are the card's place on the board, not its Session: they ride
+  // the action row on the folded card and sit left of the Workspace choice. The
+  // unbound card is the one that carries all four controls, so it shows the order.
+  const rowOf = (title) => {
+    const card = cardOf(title)
+    return card === null ? [] : descendants(card, [])
+      .filter(element => element.props && element.props.className === 'dsh-board__cardActions')
+      .flatMap(row => descendants(row, []))
+      .filter(element => element.type === 'button' || element.type === 'select')
+      .map(element => (element.type === 'button' ? childText(element) : 'select:' + String(element.props['aria-label'])))
+  }
+  const plainRow = rowOf('干净的卡')
+  check('a folded card carries both arrows',
+    plainRow.indexOf('\u2192') >= 0 && plainRow.indexOf('\u2190') >= 0, JSON.stringify(plainRow))
+  check('the arrows sit left of the Workspace choice and of dispatch',
+    plainRow.indexOf('\u2192') < plainRow.indexOf('select:工作区')
+    && plainRow.indexOf('\u2190') < plainRow.indexOf('select:工作区')
+    && plainRow.indexOf('select:工作区') < plainRow.indexOf('派给会话'),
+    JSON.stringify(plainRow))
+  // A bound card keeps its Session's Workspace, so it shows the arrows and the
+  // dispatch button but no picker.
+  check('a bound folded card shows the arrows without a Workspace choice',
+    rowOf('信息很多的卡').indexOf('\u2192') >= 0
+    && rowOf('信息很多的卡').indexOf('select:工作区') < 0,
+    JSON.stringify(rowOf('信息很多的卡')))
   const plainCard = cardOf('干净的卡')
   check('a card with nothing to say renders no chip row',
     findIn(plainCard, element => element.props && element.props.className === 'dsh-board__chipRow') === undefined)
@@ -2852,10 +2877,20 @@ console.log('\n[46] a version-11 browser mirror migrates to the materials text')
   check('opening the card shows the check form and the next step',
     findIn(openRichCard, element => element.props && element.props['aria-label'] === '验证了什么') !== undefined
     && findIn(openRichCard, element => element.props && element.props['aria-label'] === '下一步') !== undefined)
-  check('the open card keeps the controls it was built with',
-    findIn(openRichCard, element => element.props && element.props.className === 'dsh-board__taskStatus') !== undefined
-    && findIn(openRichCard, element => element.props && element.props.className === 'dsh-board__taskFields') !== undefined
+  // Opening a card is about its data now: the controls it was built with live on
+  // the folded action row, and nothing in the expanded part repeats them.
+  check('the open card keeps the data it was built with',
+    findIn(openRichCard, element => element.props && element.props.className === 'dsh-board__taskFields') !== undefined
     && findIn(openRichCard, element => element.props && element.props.className === 'dsh-board__claimForm') !== undefined)
+  check('opening the card adds no second set of card controls',
+    byClassName('dsh-board__taskStatus').length === 0
+    && descendants(openRichCard, []).filter(element => element.props
+      && element.props.className === 'dsh-board__cardActions').length === 1,
+    JSON.stringify({
+      strips: byClassName('dsh-board__taskStatus').length,
+      rowsInCard: descendants(openRichCard, []).filter(element => element.props
+        && element.props.className === 'dsh-board__cardActions').length,
+    }))
   const fieldsRow = findIn(openRichCard, element => element.props && element.props.className === 'dsh-board__taskFields')
   const fieldsDescendants = fieldsRow === undefined ? [] : descendants(fieldsRow, [])
   check('both decision switches ride the fields row, not a row of their own',

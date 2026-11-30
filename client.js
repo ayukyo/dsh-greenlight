@@ -1993,21 +1993,6 @@ const MEMORY_PAGE = 6
   line-height: 16px;
   text-align: center;
 }
-.dsh-board__taskStatus {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding-bottom: 2px;
-}
-/* The status pill reads as a label; the actions that follow belong to a group. */
-.dsh-board__taskStatus .dsh-board__pill {
-  margin-right: 2px;
-}
-.dsh-board__taskStatus .dsh-board__ghost {
-  height: 22px;
-  padding: 0 8px;
-}
 .dsh-board__rejectRow {
   display: flex;
   align-items: center;
@@ -2495,8 +2480,8 @@ const MEMORY_PAGE = 6
 
 /* --------------------------------------------------------- compact cards
    A column holds dozens of cards, so a card shows a few short rows by default:
-   its state and title, the action row (the Workspace a dispatch would join, the
-   dispatch itself, plus the review decision when the card waits for one), one
+   its state and title, the action row (→ / ←, the Workspace a dispatch would join,
+   the dispatch itself, plus the review decision when the card waits for one), one
    line of chips, a progress bar when there is one, and the control that opens the
    rest. Everything else - priority, dates, tags, the Session row, the check form,
    the next step - waits unfolded. */
@@ -2719,11 +2704,12 @@ const MEMORY_PAGE = 6
   color: var(--dsw-alias-state-error-primary);
 }
 /* The card's everyday controls ride the folded card, one row, in the order of
-   what they are for: the Workspace the click would create the Session in (only
-   while the card has no Session), then dispatch (it is what a card is clicked
-   for all day), then the two answers of a card waiting for review. The decision
-   is what such a card waits for, so the two answers are told apart by colour
-   instead of two identical outlines. */
+   what they are for: moving the card along its columns (→ / ←, plus 重新打开 on a
+   failed card), the Workspace the click would create the Session in (only while
+   the card has no Session), dispatch (it is what a card is clicked for all day),
+   then the two answers of a card waiting for review. The decision is what such a
+   card waits for, so the two answers are told apart by colour instead of two
+   identical outlines. */
 .dsh-board__cardActions {
   display: flex;
   flex-wrap: wrap;
@@ -4623,9 +4609,9 @@ const MEMORY_PAGE = 6
       // Folded, a card is a few short rows: state and title, the action row, one
       // line of chips, the progress bar when there is one, and the way into the
       // rest. The action row stays folded because it holds what a card in a
-      // column is clicked for all day: the Workspace the dispatch would use, the
-      // dispatch itself (or opening the Session that already runs it), and, on a
-      // card waiting for review, the decision.
+      // column is clicked for all day: moving it along the lanes, the Workspace a
+      // dispatch would join, the dispatch itself (or opening the Session that
+      // already runs it), and, on a card waiting for review, the decision.
       h('div', { className: 'dsh-board__taskCompact' },
         h('div', { className: 'dsh-board__taskTop' },
           // The state sits at the start of the title line instead of owning a row:
@@ -4653,10 +4639,41 @@ const MEMORY_PAGE = 6
             title: t('task.delete'),
             onClick: () => { actions.remove() },
           }, '\u00d7')),
-        // The action row: the Workspace the dispatch would use, dispatch itself, and
-        // the review answers. All three used to wait behind the details toggle;
-        // they are what a card in a column is clicked for, so they stay folded.
+        // The action row: moving the card along its columns, the Workspace a dispatch
+        // would join, dispatch itself, then the review answers. All of them used to
+        // wait behind the details toggle; they are what a card in a column is
+        // clicked for, so they stay folded.
         h('div', { className: 'dsh-board__cardActions' },
+          // The two arrows lead the row: they are about the card's place, not about
+          // its Session, so they sit left of the Workspace. A card in review has no
+          // arrows - a rejection carries the reason instead, which is why the
+          // review row ends in the green/red pair rather than a plain back.
+          !inReview && next !== ''
+            ? h('button', {
+              type: 'button',
+              className: 'dsh-board__ghost dsh-board__ghost--go',
+              title: t('task.advance'),
+              onClick: () => { actions.advance() },
+            }, '\u2192')
+            : null,
+          !inReview && previous !== ''
+            ? h('button', {
+              type: 'button',
+              className: 'dsh-board__ghost',
+              title: t('task.back'),
+              onClick: () => { actions.back() },
+            }, '\u2190')
+            : null,
+          // A failed card is repaired here too: reopening it belongs with the other
+          // ways of moving it, and a card nobody can reopen without expanding it was
+          // the same complaint as a dispatch button behind the fold.
+          task.status === 'failed'
+            ? h('button', {
+              type: 'button',
+              className: 'dsh-board__ghost dsh-board__ghost--go',
+              onClick: () => { actions.reopen() },
+            }, t('task.reopen'))
+            : null,
           // The Workspace only matters when this click would create the Session, so
           // the choice rides the same row as the button that creates it: one
           // control pair, one decision, and both on the folded card. A card that
@@ -4746,31 +4763,10 @@ const MEMORY_PAGE = 6
           : null),
       expanded
         ? [
-          // Everything the folded card holds back, in the order it always had.
-          h('div', { key: 'actions', className: 'dsh-board__taskStatus' },
-            !inReview && next !== '' && task.status !== 'review'
-              ? h('button', {
-                type: 'button',
-                className: 'dsh-board__ghost dsh-board__ghost--go',
-                title: t('task.advance'),
-                onClick: () => { actions.advance() },
-              }, '\u2192')
-              : null,
-            previous !== '' && !inReview
-              ? h('button', {
-                type: 'button',
-                className: 'dsh-board__ghost',
-                title: t('task.back'),
-                onClick: () => { actions.back() },
-              }, '\u2190')
-              : null,
-            task.status === 'failed'
-              ? h('button', {
-                type: 'button',
-                className: 'dsh-board__ghost dsh-board__ghost--go',
-                onClick: () => { actions.reopen() },
-              }, t('task.reopen'))
-              : null),
+          // Everything the folded card holds back. The card's own controls are not
+          // here any more: advancing, stepping back, reopening, the Workspace pick,
+          // dispatch and the review answers all ride the action row on the folded
+          // card, so opening a card is about its data, never about its controls.
           task.status === 'done' && task.acceptedBy !== ''
             ? h('p', { key: 'acceptedNote', className: 'dsh-board__acceptedNote' },
               task.acceptedBy === 'auto' ? t('task.acceptedAuto') : t('task.acceptedHuman'))
