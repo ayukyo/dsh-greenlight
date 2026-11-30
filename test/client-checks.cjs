@@ -2911,6 +2911,63 @@ console.log('\n[46] a version-11 browser mirror migrates to the materials text')
   check('the folded card offers its details control again',
     childText(findIn(refoldedCard, isFoldedToggle)) === '详情' && findIn(refoldedCard, isFoldedToggle).props['aria-expanded'] === false)
 
+  console.log('\n[52b] a folded card never prints its title a second time')
+  // A card is usually born from a paragraph: the title is the first sentence and
+  // the description opens by repeating it. The folded card printed that repeat
+  // whenever the two texts differed by punctuation or spacing, which read as a
+  // second, uneditable copy of the name. The rule is unchanged (a description that
+  // opens with the name prints nothing); the comparison is what got fixed.
+  await mount({
+    seedHost: hostBoard.normalizeBoard({
+      version: 12,
+      revision: 7001,
+      updatedAt: new Date().toISOString(),
+      projects: [{
+        id: 'p-note',
+        name: '说明去重',
+        materials: '',
+        memory: [],
+        trash: [],
+        tasks: [
+          { id: 'n-same', title: '同一句话', status: 'todo', note: '同一句话' },
+          { id: 'n-extends', title: '先复现再改代码', status: 'todo', note: '先复现再改代码。记得留日志' },
+          { id: 'n-punct', title: '跑通流程', status: 'todo', note: '「跑通流程」：先跑一遍失败用例' },
+          { id: 'n-span', title: '分析TB单「必现」两字', status: 'todo', note: '分析TB单  「必现」两字 的日志，链接见下' },
+          { id: 'n-other', title: '另一件事', status: 'todo', note: '完全不同的说明' },
+          { id: 'n-empty', title: '没有说明', status: 'todo', note: '' },
+        ],
+      }],
+    }),
+  })
+  await settle(400)
+  const previewOf = (title) => {
+    const card = cardOf(title)
+    if (card === null) return '(no card)'
+    const preview = findIn(card, element => element.props && element.props.className === 'dsh-board__taskNotePreview')
+    return preview === undefined ? '' : childText(preview)
+  }
+  check('a description that only repeats the name prints nothing',
+    previewOf('同一句话') === '', JSON.stringify(previewOf('同一句话')))
+  check('a description that repeats the name and goes on prints nothing either',
+    previewOf('先复现再改代码') === '', JSON.stringify(previewOf('先复现再改代码')))
+  // The case that was on screen: the name is wrapped in 「」 and followed by a
+  // colon, so a raw startsWith said "new text" and printed the name again.
+  check('punctuation between the name and the rest no longer prints it twice',
+    previewOf('跑通流程') === '', JSON.stringify(previewOf('跑通流程')))
+  check('a space inside the name does not make the repeat look new',
+    previewOf('分析TB单「必现」两字') === '', JSON.stringify(previewOf('分析TB单「必现」两字')))
+  check('a description that says something else prints in full',
+    previewOf('另一件事') === '完全不同的说明', JSON.stringify(previewOf('另一件事')))
+  check('a card with no description prints no preview',
+    previewOf('没有说明') === '', JSON.stringify(previewOf('没有说明')))
+  // Nothing is lost: the whole text is the card's data, edited behind the details
+  // and carried by the dispatch prompt.
+  openCard('先复现再改代码')
+  const noteField = byAria('任务说明（可选）')
+  check('the whole description is still stored and editable',
+    noteField !== null && noteField.props.value === '先复现再改代码。记得留日志',
+    noteField === null ? 'no field' : JSON.stringify(noteField.props.value))
+
   console.log('\n[53] a card in review keeps its decision on the folded card')
   await mount({
     seedHost: {

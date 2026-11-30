@@ -2840,6 +2840,35 @@ const MEMORY_PAGE = 6
     }
 
     /**
+     * The description to print under a folded card's title, or '' for nothing.
+     *
+     * A card is usually born from a paragraph: the title is its first sentence (or
+     * a hand-written name) and the description opens by repeating it. Printing that
+     * repeat under the title read as a second, uneditable copy of the name, so a
+     * description that opens with the name prints nothing at all - the whole text
+     * stays on the card, in the field behind the details, and in the dispatch
+     * prompt.
+     *
+     * The comparison is the fix, not the rule: it used to be a raw `startsWith`,
+     * so a card named "跑通流程" whose description said "「跑通流程」：先跑一遍失败用例"
+     * looked like new text and printed the name again, punctuation and all.
+     * @param title - the card's name.
+     * @param note - the card's description.
+     * @returns the description, or '' when it opens with the name it would repeat.
+     */
+    function notePreviewOf(title, note) {
+      const text = typeof note === 'string' ? note.trim() : ''
+      if (text === '') return ''
+      const name = typeof title === 'string' ? title.trim() : ''
+      if (name === '') return text
+      // Letters and digits only, so "先复现（再改）" and "先复现(再改)" agree.
+      const fold = value => value.replace(/[\s，。；、！？：,.;:!?()（）【】\[\]「」『』“”"'‘’…—－-]/g, '').toLowerCase()
+      const foldedName = fold(name)
+      if (foldedName === '' || !fold(text).startsWith(foldedName)) return text
+      return ''
+    }
+
+    /**
      * Parse one stored subtask. A blank title is kept (the card shows its
      * placeholder and the field is restored on blur), so clearing a field while
      * editing never destroys the record.
@@ -4546,6 +4575,9 @@ const MEMORY_PAGE = 6
 
       // A card with no progress and no running Session has nothing to draw.
       const showProgress = task.progress > 0 || task.status === 'running'
+      // The description to print under the title: '' when it would only repeat the
+      // name the folded card already shows.
+      const notePreview = notePreviewOf(task.title, task.note)
 
       /** @returns the control that opens (or folds) the details. */
       const detailsToggle = () => h('button', {
@@ -4731,9 +4763,13 @@ const MEMORY_PAGE = 6
         dispatchError === ''
           ? null
           : h('p', { className: 'dsh-board__error', role: 'alert' }, t('task.dispatchFailed') + '：' + dispatchError),
-        task.note === '' || task.note.startsWith(task.title)
+        // The description shows only when it says something the name does not: a card
+        // made from a paragraph repeats that paragraph's first sentence in its
+        // title, and printing it again read as a second, uneditable copy of the
+        // name. The whole text stays on the card, behind the details.
+        notePreview === ''
           ? null
-          : h('p', { className: 'dsh-board__taskNotePreview' }, task.note),
+          : h('p', { className: 'dsh-board__taskNotePreview', title: task.note }, notePreview),
         metadataChips.length === 0
           ? null
           : h('div', { className: 'dsh-board__chipRow' }, metadataChips),
