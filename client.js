@@ -78,6 +78,16 @@ window.__ModuleLoader__.load({
      * only costs anything while the box still has the caret.
      */
     const MATERIALS_DEBOUNCE_MS = 1200
+    /**
+     * Wait after the last title keystroke before the name is written to the Host.
+     * A title is one short line rather than a page of prose, but it is edited the
+     * same way - one character at a time - and writing it on every keystroke made
+     * the card stutter: each character became an operation, a Host revision and a
+     * layout round trip. Same window as the materials text, because the rule the
+     * user asked for is the same one: save when the writing stops, not when the
+     * caret pauses. Leaving the field writes immediately.
+     */
+    const TITLE_DEBOUNCE_MS = 1200
     /** Retry delays after a transport failure, in milliseconds. */
     const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000]
     /** How often this surface checks the Host document without a live stream. */
@@ -2484,17 +2494,19 @@ const MEMORY_PAGE = 6
 }
 
 /* --------------------------------------------------------- compact cards
-   A column holds dozens of cards, so a card shows four short rows by default:
-   its state and title, one line of chips, a progress bar when there is one,
-   and the control that opens the rest. Everything else - priority, dates,
-   tags, the Session row, the check form, the next step - waits unfolded. */
+   A column holds dozens of cards, so a card shows a few short rows by default:
+   its state and title, the action row (the Workspace a dispatch would join, the
+   dispatch itself, plus the review decision when the card waits for one), one
+   line of chips, a progress bar when there is one, and the control that opens the
+   rest. Everything else - priority, dates, tags, the Session row, the check form,
+   the next step - waits unfolded. */
 .dsh-board__taskCompact {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
 }
-/* The pill, the review decision, the title and the delete control share one line. */
+/* The pill, the title, the fold control and the delete control share one line. */
 .dsh-board__taskCompact .dsh-board__taskTop {
   gap: 6px;
 }
@@ -2706,19 +2718,36 @@ const MEMORY_PAGE = 6
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent);
   color: var(--dsw-alias-state-error-primary);
 }
-/* The review decision is what a review card waits for, so the two answers are
-   told apart by colour instead of two identical outlines. */
-.dsh-board__reviewActions {
+/* The card's everyday controls ride the folded card, one row, in the order of
+   what they are for: the Workspace the click would create the Session in (only
+   while the card has no Session), then dispatch (it is what a card is clicked
+   for all day), then the two answers of a card waiting for review. The decision
+   is what such a card waits for, so the two answers are told apart by colour
+   instead of two identical outlines. */
+.dsh-board__cardActions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
-.dsh-board__reviewActions .dsh-board__ghost {
+.dsh-board__cardActions .dsh-board__ghost {
   height: 26px;
   padding: 0 10px;
   border-radius: 7px;
   font-size: 11px;
   line-height: 16px;
+}
+/* The Workspace pick rides that row too when the card has no Session yet: the
+   choice and the button that uses it are one pair, and both stay folded so the
+   pair can be used without opening anything. A long Workspace name is cut here
+   instead of pushing the dispatch control off the row. */
+.dsh-board__cardActions .dsh-board__workspacePick {
+  min-width: 0;
+}
+.dsh-board__cardActions .dsh-board__workspacePick select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 170px;
 }
 `
 
@@ -3230,6 +3259,11 @@ const MEMORY_PAGE = 6
       // Project material text this browser typed but the Host has not echoed
       // back yet, per project. See adopt() for why the mirror needs it.
       const heldMaterialsRef = React.useRef(new Map())
+      // Card titles this browser typed but the Host has not echoed back yet, per
+      // task id. Same reason as the materials text: the write waits out the
+      // typing burst, so a poll landing inside that window would otherwise put
+      // the older title back under a caret that is still in the field.
+      const heldTitlesRef = React.useRef(new Map())
 
       const commit = React.useCallback((next) => {
         const serialized = serializeProjects(next)
@@ -3288,6 +3322,35 @@ const MEMORY_PAGE = 6
           })
           for (const id of Array.from(held.keys())) {
             if (!incoming.some(project => project.id === id)) held.delete(id)
+          }
+        }
+        // The same protection for a card title still inside its typing window: a
+        // board that predates the write must not put the older name back under
+        // the caret. Tasks are keyed by id, which is unique across projects.
+        const heldTitles = heldTitlesRef.current
+        if (heldTitles.size > 0) {
+          const seenTasks = new Set()
+          list = list.map((project) => {
+            const tasks = Array.isArray(project.tasks) ? project.tasks : []
+            let touched = false
+            const nextTasks = tasks.map((task) => {
+              if (task === null || typeof task !== 'object' || typeof task.id !== 'string') return task
+              seenTasks.add(task.id)
+              if (!heldTitles.has(task.id)) return task
+              const title = heldTitles.get(task.id)
+              if (task.title === title) {
+                // The write landed: the hold ends, so a later rename from anyone
+                // else still wins.
+                heldTitles.delete(task.id)
+                return task
+              }
+              touched = true
+              return { ...task, title }
+            })
+            return touched ? { ...project, tasks: nextTasks } : project
+          })
+          for (const id of Array.from(heldTitles.keys())) {
+            if (!seenTasks.has(id)) heldTitles.delete(id)
           }
         }
         const serialized = JSON.stringify({ version: DOC_VERSION, projects: list })
@@ -3554,6 +3617,14 @@ const MEMORY_PAGE = 6
         holdMaterials: (projectId, materials) => {
           heldMaterialsRef.current.set(projectId, materials)
         },
+        /**
+         * Keep a card's title locally until the Host echoes it back.
+         * @param taskId - the card the title belongs to.
+         * @param title - the title as it stands in the field.
+         */
+        holdTitle: (taskId, title) => {
+          heldTitlesRef.current.set(taskId, title)
+        },
         /** Retry the work that a conflict left unsent. */
         retryStuck: () => {
           setStuck(0)
@@ -3563,9 +3634,11 @@ const MEMORY_PAGE = 6
         /** Drop the unsent work and take the Host's board as truth. */
         discardStuck: async () => {
           queueRef.current = []
-          // "Discard" means the Host wins, so the locally held material text goes
+          // "Discard" means the Host wins, so the locally held text - the project
+          // materials and any card title still inside its typing window - goes
           // with the rest of the unsent work.
           heldMaterialsRef.current.clear()
+          heldTitlesRef.current.clear()
           setStuck(0)
           try {
             const response = await fetch(HOST_STATE_PATH, { cache: 'no-store', headers: { accept: 'application/json' } })
@@ -4515,6 +4588,9 @@ const MEMORY_PAGE = 6
             onChange: (event) => { actions.title(event.target.value) },
             onBlur: (event) => {
               if (event.target.value.trim() === '') actions.title(t('task.untitled'))
+              // A blur is a finished name: write it now instead of waiting out
+              // the rest of the idle window.
+              actions.saveTitle()
               setEditingTitle(false)
             },
           })
@@ -4544,9 +4620,12 @@ const MEMORY_PAGE = 6
         'data-tone': tone,
         'data-status': task.status,
       },
-      // Folded, a card is four short rows: state and title, one line of chips,
-      // the progress bar when there is one, and the way into the rest. The
-      // review decision stays on the folded card: it is what the card waits for.
+      // Folded, a card is a few short rows: state and title, the action row, one
+      // line of chips, the progress bar when there is one, and the way into the
+      // rest. The action row stays folded because it holds what a card in a
+      // column is clicked for all day: the Workspace the dispatch would use, the
+      // dispatch itself (or opening the Session that already runs it), and, on a
+      // card waiting for review, the decision.
       h('div', { className: 'dsh-board__taskCompact' },
         h('div', { className: 'dsh-board__taskTop' },
           // The state sits at the start of the title line instead of owning a row:
@@ -4574,25 +4653,66 @@ const MEMORY_PAGE = 6
             title: t('task.delete'),
             onClick: () => { actions.remove() },
           }, '\u00d7')),
-        // The review decision stays on the folded card: it is what the card waits
-        // for. Only a card in review pays for this row.
-        inReview
-          ? h('div', { className: 'dsh-board__reviewActions' },
-            // Accept is this board's own green light: green means the card is
-            // done, red means it goes back. A filled black commit would read as
-            // "just another primary" next to the red, and this is the one place
-            // the traffic-light metaphor is literal.
-            h('button', {
+        // The action row: the Workspace the dispatch would use, dispatch itself, and
+        // the review answers. All three used to wait behind the details toggle;
+        // they are what a card in a column is clicked for, so they stay folded.
+        h('div', { className: 'dsh-board__cardActions' },
+          // The Workspace only matters when this click would create the Session, so
+          // the choice rides the same row as the button that creates it: one
+          // control pair, one decision, and both on the folded card. A card that
+          // already owns a Session keeps that Session's Workspace, and asking again
+          // would imply the click could move it.
+          task.sessionId === '' && workspaceOptions !== undefined && workspaceOptions.length > 0
+            ? h('label', { className: 'dsh-board__workspacePick' },
+              h('span', { className: 'dsh-board__sessionLabel' }, t('task.workspace')),
+              h('select', {
+                className: 'dsh-board__ghost',
+                value: task.workspaceId === undefined ? '' : task.workspaceId,
+                'aria-label': t('task.workspace'),
+                title: t('task.workspaceHint'),
+                onChange: (event) => { actions.workspace(event.target.value) },
+              },
+              h('option', { value: '' }, t('task.workspaceAuto')),
+              workspaceOptions.map(option => h('option', { key: option.id, value: option.id }, option.label))))
+            : null,
+          h('button', {
+            type: 'button',
+            // Dispatch carries the same tint as the other go-buttons, never the
+            // grey of a cancel.
+            className: 'dsh-board__ghost dsh-board__ghost--go',
+            disabled: dispatchBusy || (task.sessionId === '' && !sessionsAvailable),
+            // No tooltip on the everyday states: "dispatch" and "open" say what
+            // they do. Only the archived case needs a word, because a disabled-
+            // looking control with no explanation is a puzzle.
+            title: sessionArchived ? t('task.sessionGoneHint') : undefined,
+            onClick: activate,
+          }, sessionArchived
+            ? t('task.sessionGone')
+            : dispatchBusy ? t('task.dispatching') : armed ? t('task.openSession') : t('task.dispatch')),
+          // Only a card in review pays for the two answers. Accept is this board's
+          // own green light: green means the card is done, red means it goes back.
+          // A filled black commit would read as "just another primary" next to the
+          // red, and this is the one place the traffic-light metaphor is literal.
+          inReview
+            ? h('button', {
               type: 'button',
               className: 'dsh-board__ghost dsh-board__ghost--pass',
               onClick: () => { actions.confirm() },
-            }, t('task.confirmReview')),
-            h('button', {
+            }, t('task.confirmReview'))
+            : null,
+          inReview
+            ? h('button', {
               type: 'button',
               className: 'dsh-board__ghost dsh-board__ghost--danger',
               onClick: () => { setRejecting(!rejecting) },
-            }, t('task.rejectReview')))
-          : null,
+            }, t('task.rejectReview'))
+            : null),
+        // Dispatch can fail (a missing Workspace, a Session that refuses the
+        // prompt). The button is folded now, so the failure has to be folded with
+        // it: an error page-side of the details toggle is an error nobody sees.
+        dispatchError === ''
+          ? null
+          : h('p', { className: 'dsh-board__error', role: 'alert' }, t('task.dispatchFailed') + '：' + dispatchError),
         task.note === '' || task.note.startsWith(task.title)
           ? null
           : h('p', { className: 'dsh-board__taskNotePreview' }, task.note),
@@ -4650,38 +4770,7 @@ const MEMORY_PAGE = 6
                 className: 'dsh-board__ghost dsh-board__ghost--go',
                 onClick: () => { actions.reopen() },
               }, t('task.reopen'))
-              : null,
-            // The Workspace only matters when this click would create the Session, so the
-            // choice sits right next to the button that creates it: one control pair,
-            // one decision. A card that already owns a Session keeps that Session's
-            // Workspace, and asking again would imply the click could move it.
-            task.sessionId === '' && workspaceOptions !== undefined && workspaceOptions.length > 0
-              ? h('label', { className: 'dsh-board__workspacePick' },
-                h('span', { className: 'dsh-board__sessionLabel' }, t('task.workspace')),
-                h('select', {
-                  className: 'dsh-board__ghost',
-                  value: task.workspaceId === undefined ? '' : task.workspaceId,
-                  'aria-label': t('task.workspace'),
-                  title: t('task.workspaceHint'),
-                  onChange: (event) => { actions.workspace(event.target.value) },
-                },
-                h('option', { value: '' }, t('task.workspaceAuto')),
-                workspaceOptions.map(option => h('option', { key: option.id, value: option.id }, option.label))))
-              : null,
-            h('button', {
-              type: 'button',
-              // Dispatch is the card's forward action: it carries the same tint
-              // as the other go-buttons, never the grey of a cancel.
-              className: 'dsh-board__ghost dsh-board__ghost--go',
-              disabled: dispatchBusy || (task.sessionId === '' && !sessionsAvailable),
-              // No tooltip on the everyday states: "dispatch" and "open" say what
-              // they do. Only the archived case needs a word, because a disabled-
-              // looking control with no explanation is a puzzle.
-              title: sessionArchived ? t('task.sessionGoneHint') : undefined,
-              onClick: activate,
-            }, sessionArchived
-              ? t('task.sessionGone')
-              : dispatchBusy ? t('task.dispatching') : armed ? t('task.openSession') : t('task.dispatch'))),
+              : null),
           task.status === 'done' && task.acceptedBy !== ''
             ? h('p', { key: 'acceptedNote', className: 'dsh-board__acceptedNote' },
               task.acceptedBy === 'auto' ? t('task.acceptedAuto') : t('task.acceptedHuman'))
@@ -4879,7 +4968,8 @@ const MEMORY_PAGE = 6
               },
           }),
           sessionError === '' ? null : h('p', { key: 'sessionError', className: 'dsh-board__error', role: 'alert' }, sessionError),
-          dispatchError === '' ? null : h('p', { key: 'dispatchError', className: 'dsh-board__error', role: 'alert' }, t('task.dispatchFailed') + '：' + dispatchError),
+          // A failed dispatch is reported next to the dispatch button, on the
+          // folded card: see the action row above.
           // The fold control closes the unfolded block, where the reader ends up.
           h('div', { key: 'collapse', className: 'dsh-board__taskActions' }, detailsToggle())
         ]
@@ -5195,7 +5285,10 @@ const MEMORY_PAGE = 6
         archivedSessionIds,
         workspaceOptions,
         actions: {
-          title: (value) => { actions.updateTask(task.id, { title: value, titleSource: 'manual' }) },
+          // The title works like the materials text: the mirror takes every
+          // keystroke, the Host hears one patch once the name stops changing.
+          title: (value) => { actions.setTitle(task.id, value) },
+          saveTitle: () => { actions.saveTitle() },
           blocked: (value) => { actions.updateTask(task.id, { blocked: value }) },
           requireHuman: (value) => { actions.updateTask(task.id, { requireHuman: value }) },
           note: (value) => { actions.updateTask(task.id, { note: value }) },
@@ -5753,6 +5846,49 @@ const MEMORY_PAGE = 6
         flushMaterials()
       }, [])
 
+      // A card title is edited the same way a materials text is, so it is saved
+      // the same way: the mirror takes every character (the card has to show what
+      // is being typed), and the operation leaves once the typing stops. The
+      // pending write carries the card it belongs to, so folding one card and
+      // opening another in the middle of a burst cannot misroute it.
+      const titleTimerRef = React.useRef(null)
+      const titlePendingRef = React.useRef(null)
+
+      /** Send the pending card title, if any. */
+      const flushTitle = () => {
+        const pending = titlePendingRef.current
+        if (pending === null) return
+        titlePendingRef.current = null
+        sync.enqueue([{
+          type: 'task.patch',
+          projectId: pending.projectId,
+          taskId: pending.taskId,
+          patch: { title: pending.title, titleSource: 'manual' },
+        }])
+      }
+
+      /** Arm the debounce that writes the pending card title to the Host. */
+      const scheduleTitleWrite = (projectId, taskId, title) => {
+        if (titleTimerRef.current !== null) clearTimeout(titleTimerRef.current)
+        const pending = titlePendingRef.current
+        // Editing another card ends the previous burst: send that name now instead
+        // of dropping it when this card's title takes its place.
+        if (pending !== null && (pending.projectId !== projectId || pending.taskId !== taskId)) flushTitle()
+        titlePendingRef.current = { projectId, taskId, title }
+        titleTimerRef.current = setTimeout(() => {
+          titleTimerRef.current = null
+          flushTitle()
+        }, TITLE_DEBOUNCE_MS)
+      }
+
+      // Same guard as the materials text: a page that goes away (another project,
+      // the board closed) must not drop a name still inside its window.
+      React.useEffect(() => () => {
+        if (titleTimerRef.current !== null) clearTimeout(titleTimerRef.current)
+        titleTimerRef.current = null
+        flushTitle()
+      }, [])
+
       /** Drop the undo offer and cancel its timer. */
       const dismissUndo = () => {
         setUndo(null)
@@ -5831,6 +5967,30 @@ const MEMORY_PAGE = 6
           materialsTimerRef.current = null
           setMaterialsTyping(false)
           flushMaterials()
+        },
+        // A card title is the same deal in one line: the mirror follows the
+        // keystrokes (the card must show what is being typed) and the Host hears
+        // one patch once the name stops changing.
+        setTitle: (taskId, value) => {
+          if (selectedProjectId === '') return
+          const title = typeof value === 'string' ? value : ''
+          replaceProject(selectedProjectId, project => ({
+            ...project,
+            tasks: project.tasks.map(task => (task.id === taskId
+              ? { ...task, title, titleSource: 'manual', updatedAt: Date.now() }
+              : task)),
+          }))
+          // The name is the user's until the Host echoes it back: a poll landing
+          // inside the idle window must not put the older name under the caret.
+          sync.holdTitle(taskId, title)
+          scheduleTitleWrite(selectedProjectId, taskId, title)
+        },
+        // Clicking away from the field is the user saying the name is what they
+        // meant, so a blur writes at once instead of waiting out the window.
+        saveTitle: () => {
+          if (titleTimerRef.current !== null) clearTimeout(titleTimerRef.current)
+          titleTimerRef.current = null
+          flushTitle()
         },
         // The draft becomes cards on the Host; it clears the plan there and the
         // adopted board removes the card here.

@@ -1494,10 +1494,17 @@ const fakeCtx = {
     armedSessionRow !== undefined
     && findIn(armedSessionRow, element => element.type === 'button' && childText(element) === '打开会话') === undefined,
     textOf().slice(0, 320))
+  // The control rides the folded card's action row, so it can be pressed without
+  // opening the card; the expanded strip no longer carries a second copy of it.
+  const cardActionsRow = byClassName('dsh-board__cardActions')[0]
+  check('the open control rides the folded card row',
+    cardActionsRow !== undefined
+    && findIn(cardActionsRow, element => element.type === 'button' && childText(element) === '打开会话') !== undefined,
+    textOf().slice(0, 320))
   const statusStrip = byClassName('dsh-board__taskStatus')[0]
-  check('the open control lives in the card strip',
-    statusStrip !== undefined
-    && findIn(statusStrip, element => element.type === 'button' && childText(element) === '打开会话') !== undefined,
+  check('the open control no longer waits behind the details',
+    statusStrip === undefined
+    || findIn(statusStrip, element => element.type === 'button' && childText(element) === '打开会话') === undefined,
     textOf().slice(0, 320))
   click(armedOpenButtons[0])
   await settle(200)
@@ -1539,6 +1546,12 @@ const fakeCtx = {
   await flush()
   check('a failed prompt is shown on the card',
     textOf().includes('派活失败') && textOf().includes('额度不足'), textOf().slice(0, 360))
+  // The button that fails is on the folded card, so its error has to be there
+  // too: an error behind the details toggle is an error nobody sees.
+  foldCard('两步都会失败的卡')
+  check('the failure stays on the folded card',
+    textOf().includes('派活失败') && textOf().includes('额度不足') && findElement(isFoldedToggle) !== null,
+    textOf().slice(0, 360))
   const refusedTask = stored().projects[0].tasks[0]
   check('a failed prompt records no contextSentAt', refusedTask.contextSentAt === 0, String(refusedTask.contextSentAt))
   check('a failed prompt leaves the card in todo', refusedTask.status === 'todo', refusedTask.status)
@@ -2880,9 +2893,20 @@ console.log('\n[46] a version-11 browser mirror migrates to the materials text')
   await settle(400)
   check('the folded review card offers accept and reject',
     byButtonText('通过') !== null && byButtonText('打回') !== null, textOf().slice(0, 240))
-  check('the folded review card keeps the other actions behind the details',
-    byButtonText('派给会话') === null && byButtonText('归档') === null && findElement(isFoldedToggle) !== null,
+  // Dispatching is the card's everyday click, so it rides the folded card too -
+  // ahead of the review answers. Only the controls of a rare decision (archiving
+  // a finished card) still wait behind the details toggle.
+  check('the folded card carries dispatch as well',
+    byButtonText('派给会话') !== null && byButtonText('归档') === null && findElement(isFoldedToggle) !== null,
     textOf().slice(0, 240))
+  const foldedActionRow = byClassName('dsh-board__cardActions')[0]
+  const foldedRowButtons = foldedActionRow === undefined
+    ? []
+    : descendants(foldedActionRow, []).filter(element => element.type === 'button').map(childText)
+  check('dispatch leads the buttons, ahead of the two answers',
+    foldedRowButtons.length === 3 && foldedRowButtons[0] === '派给会话'
+    && foldedRowButtons[1] === '通过' && foldedRowButtons[2] === '打回',
+    JSON.stringify(foldedRowButtons))
   click(byButtonText('打回'))
   check('rejecting asks for a reason without opening the card',
     byAria('打回原因（必填）') !== null && findElement(isFoldedToggle) !== null, textOf().slice(0, 300))
@@ -3286,10 +3310,10 @@ console.log('\n[46] a version-11 browser mirror migrates to the materials text')
     }]),
   })
   await settle(320)
-  openCards()
-  await settle(180)
+  // No openCards() here on purpose: the Workspace choice and the button that uses
+  // it are one pair on the folded card, so neither may need the details toggle.
   const workspaceSelect = byAria('工作区')
-  check('the card offers a Workspace choice', workspaceSelect !== null, textOf().slice(0, 400))
+  check('the folded card offers a Workspace choice', workspaceSelect !== null, textOf().slice(0, 400))
   // The choice belongs to the dispatch click, so it sits in the same row as the
   // button that creates the Session rather than in a row of its own.
   const workspacePickRow = byClassName('dsh-board__workspacePick')[0]
@@ -3297,15 +3321,43 @@ console.log('\n[46] a version-11 browser mirror migrates to the materials text')
     workspacePickRow !== undefined
     && descendants(workspacePickRow, []).some(element => element.type === 'select'),
     String(workspacePickRow))
+  const actionRow = byClassName('dsh-board__cardActions')[0]
+  const actionRowDescendants = actionRow === undefined ? [] : descendants(actionRow, [])
+  check('both ride the folded action row',
+    actionRowDescendants.some(element => element.type === 'select' && element.props['aria-label'] === '工作区')
+    && actionRowDescendants.some(element => element.type === 'button' && childText(element) === '派给会话'),
+    textOf().slice(0, 400))
+  const pickOrder = actionRowDescendants
+    .filter(element => (element.type === 'select' && element.props['aria-label'] === '工作区')
+      || (element.type === 'button' && childText(element) === '派给会话'))
+    .map(element => element.type)
+  check('the Workspace choice comes before the dispatch control',
+    pickOrder.length === 2 && pickOrder[0] === 'select' && pickOrder[1] === 'button',
+    JSON.stringify(pickOrder))
+  const foldedToggle = findElement(isFoldedToggle)
+  check('the pair is usable while the card is still folded', foldedToggle !== null,
+    textOf().slice(0, 300))
   check('no separate Workspace row is left behind',
     byClassName('dsh-board__workspaceRow').length === 0,
     String(byClassName('dsh-board__workspaceRow').length))
+  // Opening the card must not add a second copy of the pair: the row moved, it
+  // was not duplicated into the expanded strip.
+  openCards()
+  check('opening the card keeps one Workspace pick and one dispatch control',
+    byClassName('dsh-board__workspacePick').length === 1
+    && findAll(element => element.type === 'button' && childText(element) === '派给会话').length === 1,
+    JSON.stringify({
+      picks: byClassName('dsh-board__workspacePick').length,
+      dispatch: findAll(element => element.type === 'button' && childText(element) === '派给会话').length,
+    }))
   const workspaceLabels = workspaceSelect === null ? [] : descendants(workspaceSelect, [])
     .filter(element => element.type === 'option').map(childText)
   check('the Workspace choice lists the Host order plus automatic',
     workspaceLabels[0] === '自动（Host 列表第一个）' && workspaceLabels[1] === '工作区一' && workspaceLabels[2] === '工作区二',
     JSON.stringify(workspaceLabels))
-  change(workspaceSelect, 'ws-2')
+  // The element found before openCards() is stale after the rerender: read the
+  // control again from the tree the page renders now.
+  change(byAria('工作区'), 'ws-2')
   await settle(700)
   check('the choice is stored on the card',
     stored().projects[0].tasks[0].workspaceId === 'ws-2',
@@ -3731,7 +3783,7 @@ console.log('\n[46] a version-11 browser mirror migrates to the materials text')
   const typesReviewCard = cardOf('待验收的卡')
   const reviewRow = typesReviewCard === null
     ? undefined
-    : findIn(typesReviewCard, element => element.props && element.props.className === 'dsh-board__reviewActions')
+    : findIn(typesReviewCard, element => element.props && element.props.className === 'dsh-board__cardActions')
   const acceptButton = reviewRow === undefined ? undefined : buttonWithText(reviewRow, '通过')
   const typesRejectButton = reviewRow === undefined ? undefined : buttonWithText(reviewRow, '打回')
   check('the review decision is one row, not two elements that touch', reviewRow !== undefined,
@@ -3840,9 +3892,9 @@ console.log('\n[46] a version-11 browser mirror migrates to the materials text')
       fill: source.indexOf('button-primary-fill'),
       hover: source.indexOf('button-primary-hover'),
     }))
-  check('the review answers are laid out with a gap',
-    ruleBody('.dsh-board__reviewActions {').indexOf('display: flex') >= 0,
-    ruleBody('.dsh-board__reviewActions {'))
+  check('the card action row is laid out with a gap',
+    ruleBody('.dsh-board__cardActions {').indexOf('display: flex') >= 0,
+    ruleBody('.dsh-board__cardActions {'))
   // A modifier in the markup with no rule behind it would be a control that
   // silently kept the quiet outline: every type used must be defined.
   const ghostTypes = Array.from(new Set(source.match(/dsh-board__ghost--[a-z]+/g) || []))
@@ -3990,6 +4042,118 @@ console.log('\n[46] a version-11 browser mirror migrates to the materials text')
   check('leaving the field saves without waiting out the window',
     hostMaterials() === 'Host 改写\n加一句', JSON.stringify(hostMaterials()))
   check('the card settles to saved after the blur', textOf().includes('已保存'), textOf().slice(0, 240))
+
+  console.log('\n[68b] a card title is saved when the writing stops')
+  // A title is typed one character at a time exactly like the materials text, so
+  // it follows the same rule the user asked for: the mirror takes every
+  // keystroke, the Host hears one patch once the name stops changing, and a board
+  // that arrives inside that window cannot put the older name under the caret.
+  const titleSeed = hostBoard.normalizeBoard({
+    version: 12,
+    revision: 700,
+    projects: [{
+      id: 'p-title',
+      name: '标题守卫',
+      materials: '',
+      memory: [],
+      trash: [],
+      tasks: [{ id: 't-guard', title: '旧标题', status: 'todo', progress: 0 }],
+    }],
+  })
+  streams.length = 0
+  await mount({ seedHost: titleSeed })
+  await settle(300)
+
+  const projectOf = (board, id) => {
+    const projects = board !== null && board !== undefined && Array.isArray(board.projects) ? board.projects : []
+    return projects.find(entry => entry.id === id)
+  }
+  const titleIn = (board) => {
+    const project = projectOf(board, 'p-title')
+    const task = project === undefined ? undefined : project.tasks.find(entry => entry.id === 't-guard')
+    return task === undefined ? null : task.title
+  }
+  const mirrorTitle = () => titleIn(stored())
+  const hostTitle = () => titleIn(hostState.board)
+  const titleFieldOf = () => findElement(element => element.props !== undefined
+    && typeof element.props.className === 'string'
+    && element.props.className.split(' ').indexOf('dsh-board__taskTitle--editing') >= 0)
+  const titleFieldValue = () => {
+    const field = titleFieldOf()
+    return field === null ? null : field.props.value
+  }
+  const titlePatchesOf = () => sentOps.filter(op => op.type === 'task.patch'
+    && op.taskId === 't-guard'
+    && op.patch !== undefined
+    && typeof op.patch.title === 'string')
+
+  const foldedTitle = findElement(element => element.props !== undefined && element.props.className === 'dsh-board__taskTitle')
+  check('the title reads as text on the folded card, so it is edited without opening the card',
+    foldedTitle !== undefined && foldedTitle.type === 'div' && titleText(foldedTitle) === '旧标题',
+    foldedTitle === undefined ? 'no title field' : titleText(foldedTitle))
+  click(foldedTitle)
+  await settle(120)
+  check('clicking the title opens its field', titleFieldOf() !== null, textOf().slice(0, 240))
+
+  // Two keystrokes, then the caret keeps sitting in the field: this is the window
+  // the old per-keystroke save used to fill with one Host write per character.
+  change(titleFieldOf(), '新')
+  change(titleFieldOf(), '新标题')
+  check('the mirror follows every keystroke', mirrorTitle() === '新标题', JSON.stringify(mirrorTitle()))
+  check('the field shows what was typed', titleFieldValue() === '新标题', JSON.stringify(titleFieldValue()))
+  await settle(700)
+  check('nothing is written while the name is still being typed',
+    titlePatchesOf().length === 0 && hostTitle() === '旧标题',
+    JSON.stringify({ patches: titlePatchesOf().length, host: hostTitle() }))
+
+  // Another writer bumps the revision inside the typing window.
+  hostState.board = hostBoard.applyOps(hostState.board,
+    [{ type: 'project.add', id: 'p-title-elsewhere', name: '别处新建' }]).board
+  streams[0].handlers.revision()
+  await settle(150)
+  await flush()
+  check('the board does follow the other writer', textOf().includes('别处新建'), textOf().slice(0, 300))
+  check('the name being typed is still in the field', titleFieldValue() === '新标题', JSON.stringify(titleFieldValue()))
+  check('the mirror kept the typed name too', mirrorTitle() === '新标题', JSON.stringify(mirrorTitle()))
+
+  // The debounced write lands: one patch for the whole burst, carrying the last
+  // name rather than the first character of it.
+  await settle(1300)
+  await flush()
+  const writtenTitles = titlePatchesOf()
+  check('one patch covers the whole burst', writtenTitles.length === 1, JSON.stringify(writtenTitles))
+  check('the patch carries the latest name',
+    writtenTitles.length === 1 && writtenTitles[0].patch.title === '新标题',
+    JSON.stringify(writtenTitles[0] === undefined ? null : writtenTitles[0].patch))
+  check('the panel marks a hand-written name', hostState.board.projects
+    .filter(project => project.id === 'p-title')
+    .every(project => project.tasks.filter(task => task.id === 't-guard')
+      .every(task => task.titleSource === 'manual')),
+  JSON.stringify(hostTitle()))
+  check('the Host stores the new name', hostTitle() === '新标题', JSON.stringify(hostTitle()))
+  check('the field shows exactly what the Host now stores', titleFieldValue() === hostTitle(),
+    JSON.stringify({ field: titleFieldValue(), host: hostTitle() }))
+
+  // Nothing is pending any more, so a rename from anyone else is adopted as
+  // usual: the guard must not pin the name forever.
+  hostState.board = hostBoard.applyOps(hostState.board,
+    [{ type: 'task.patch', projectId: 'p-title', taskId: 't-guard', patch: { title: 'Host 改名' } }]).board
+  streams[0].handlers.revision()
+  await settle(150)
+  await flush()
+  check('a later Host rename wins once nothing is pending', titleFieldValue() === 'Host 改名',
+    JSON.stringify(titleFieldValue()))
+
+  // Leaving the field is a finished name: write now instead of waiting it out.
+  change(titleFieldOf(), '停手即存')
+  titleFieldOf().props.onBlur({ target: { value: '停手即存' } })
+  rerender()
+  await settle(300)
+  check('leaving the field saves without waiting out the window', hostTitle() === '停手即存',
+    JSON.stringify(hostTitle()))
+  check('the blur closes the field again', titleFieldOf() === null, textOf().slice(0, 240))
+  check('the blur was the second write, not a third',
+    titlePatchesOf().length === 2, JSON.stringify(titlePatchesOf().map(op => op.patch.title)))
 
   delete global.EventSource
 
