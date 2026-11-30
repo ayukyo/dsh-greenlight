@@ -2480,7 +2480,7 @@ const MEMORY_PAGE = 6
 
 /* --------------------------------------------------------- compact cards
    A column holds dozens of cards, so a card shows a few short rows by default:
-   its state and title, the action row (→ / ←, the Workspace a dispatch would join,
+   its state and title, the action row (← / →, the Workspace a dispatch would join,
    the dispatch itself, plus the review decision when the card waits for one), one
    line of chips, a progress bar when there is one, and the control that opens the
    rest. Everything else - priority, dates, tags, the Session row, the check form,
@@ -2704,12 +2704,12 @@ const MEMORY_PAGE = 6
   color: var(--dsw-alias-state-error-primary);
 }
 /* The card's everyday controls ride the folded card, one row, in the order of
-   what they are for: moving the card along its columns (→ / ←, plus 重新打开 on a
-   failed card), the Workspace the click would create the Session in (only while
-   the card has no Session), dispatch (it is what a card is clicked for all day),
-   then the two answers of a card waiting for review. The decision is what such a
-   card waits for, so the two answers are told apart by colour instead of two
-   identical outlines. */
+   what they are for: moving the card along its columns (← then →, left is back
+   and right is forward; plus 重新打开 on a failed card), the Workspace the click
+   would create the Session in (only while the card has no Session), dispatch (it
+   is what a card is clicked for all day), then the two answers of a card waiting
+   for review. The decision is what such a card waits for, so the two answers are
+   told apart by colour instead of two identical outlines. */
 .dsh-board__cardActions {
   display: flex;
   flex-wrap: wrap;
@@ -4645,17 +4645,10 @@ const MEMORY_PAGE = 6
         // clicked for, so they stay folded.
         h('div', { className: 'dsh-board__cardActions' },
           // The two arrows lead the row: they are about the card's place, not about
-          // its Session, so they sit left of the Workspace. A card in review has no
-          // arrows - a rejection carries the reason instead, which is why the
+          // its Session, so they sit left of the Workspace. Left is back, right is
+          // forward - the pair reads the way the columns move. A card in review has
+          // no arrows - a rejection carries the reason instead, which is why the
           // review row ends in the green/red pair rather than a plain back.
-          !inReview && next !== ''
-            ? h('button', {
-              type: 'button',
-              className: 'dsh-board__ghost dsh-board__ghost--go',
-              title: t('task.advance'),
-              onClick: () => { actions.advance() },
-            }, '\u2192')
-            : null,
           !inReview && previous !== ''
             ? h('button', {
               type: 'button',
@@ -4663,6 +4656,14 @@ const MEMORY_PAGE = 6
               title: t('task.back'),
               onClick: () => { actions.back() },
             }, '\u2190')
+            : null,
+          !inReview && next !== ''
+            ? h('button', {
+              type: 'button',
+              className: 'dsh-board__ghost dsh-board__ghost--go',
+              title: t('task.advance'),
+              onClick: () => { actions.advance() },
+            }, '\u2192')
             : null,
           // A failed card is repaired here too: reopening it belongs with the other
           // ways of moving it, and a card nobody can reopen without expanding it was

@@ -2826,6 +2826,9 @@ console.log('\n[46] a version-11 browser mirror migrates to the materials text')
   const plainRow = rowOf('干净的卡')
   check('a folded card carries both arrows',
     plainRow.indexOf('\u2192') >= 0 && plainRow.indexOf('\u2190') >= 0, JSON.stringify(plainRow))
+  // Left is back, right is forward: the pair reads the way the columns move.
+  check('back comes before forward', plainRow.indexOf('\u2190') < plainRow.indexOf('\u2192'),
+    JSON.stringify(plainRow))
   check('the arrows sit left of the Workspace choice and of dispatch',
     plainRow.indexOf('\u2192') < plainRow.indexOf('select:工作区')
     && plainRow.indexOf('\u2190') < plainRow.indexOf('select:工作区')
