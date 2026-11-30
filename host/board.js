@@ -606,6 +606,17 @@ function normalizeTask(raw) {
     // todo is taken as dispatched - otherwise every existing card would offer to
     // dispatch again and the "open the Session" action would disappear.
     contextSentAt: deriveContextSentAt(raw),
+    // When the executor last reported this card as finished (task.submit). 0 means
+    // it never did, which is why a card can sit in review with no submission.
+    submittedAt: typeof raw.submittedAt === 'number' && Number.isFinite(raw.submittedAt) && raw.submittedAt > 0
+      ? raw.submittedAt
+      : 0,
+    // Set when the bound Session finished another round *after* that report, so a
+    // human reading the card knows the details may be older than the conversation.
+    // The browser writes it (only the panel sees Sessions); a submit clears it.
+    staleAt: typeof raw.staleAt === 'number' && Number.isFinite(raw.staleAt) && raw.staleAt > 0
+      ? raw.staleAt
+      : 0,
     createdAt,
     updatedAt: typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : createdAt,
   }
@@ -965,6 +976,8 @@ function migrateV1(list) {
       workspaceId: '',
       agentPreset: '',
       contextSentAt: 0,
+      submittedAt: 0,
+      staleAt: 0,
       createdAt: typeof item.createdAt === 'number' && Number.isFinite(item.createdAt) ? item.createdAt : Date.now(),
       updatedAt: Date.now(),
     })
@@ -1212,6 +1225,7 @@ function settleCompletion(task, project, origin, at, verification) {
     task.acceptedAt = at
     task.acceptance = { pass: true, reasons: ['人工验收通过'], warnings: [], at }
     task.reviewReason = ''
+    retireStale(task)
     task.updatedAt = at
     pushEvent(task, { at, kind: 'accepted', from: '', to: 'done', by: 'human', note: '人工验收通过' })
     return { accepted: true, acceptedBy: 'human', reasons: [] }
@@ -1225,6 +1239,7 @@ function settleCompletion(task, project, origin, at, verification) {
     task.acceptedBy = 'auto'
     task.acceptedAt = at
     task.reviewReason = ''
+    retireStale(task)
     pushEvent(task, { at, kind: 'accepted', from: '', to: 'done', by: 'auto', note: '自动验收通过' })
     return { accepted: true, acceptedBy: 'auto', reasons: [] }
   }
@@ -1276,6 +1291,20 @@ function clearAcceptance(task) {
   task.acceptedAt = 0
 }
 
+/**
+ * Retire the "this report may be out of date" mark.
+ *
+ * It goes away when a new report lands (task.submit stamps one) or when somebody
+ * decides on the card (accept or send it back), never on an ordinary move: a card
+ * asked to re-report is moved to 进行中 and must keep the mark until the fresh
+ * report arrives - otherwise a Session that never re-reports would come back to
+ * review wearing no warning at all.
+ * @param task - subtask to clear the mark on.
+ */
+function retireStale(task) {
+  task.staleAt = 0
+}
+
 /* -------------------------------------------------------------- operations */
 
 /** Subtask fields a patch may touch. */
@@ -1285,6 +1314,9 @@ const PATCHABLE_TASK_FIELDS = [
   'priority', 'dueDate', 'tags',
   'evidence', 'deliverables', 'requireHuman',
   'nextAction', 'pendingVerification',
+  // Written by the panel, not by a person: only a browser can see that a Session
+  // went back to work after the last submit.
+  'staleAt',
 ]
 
 /**
@@ -1361,6 +1393,23 @@ function applyTaskPatch(task, patch) {
       .filter(item => typeof item === 'string' && item.trim() !== '')
       .map(item => bounded(item.trim(), MAX_NOTE_LENGTH))
       .slice(0, 20)
+  }
+  if ('staleAt' in patch) {
+    const next = typeof patch.staleAt === 'number' && Number.isFinite(patch.staleAt) && patch.staleAt > 0
+      ? patch.staleAt
+      : NaN
+    if (Number.isNaN(next)) return 'invalid_field'
+    // One event per transition, not per patch: the panel re-sends this mark
+    // whenever a round ends, and the trail should read like a timeline.
+    if (task.staleAt === 0) {
+      pushEvent(task, {
+        at: next,
+        kind: 'stale',
+        by: 'panel',
+        note: '会话在提交之后又跑过，验收信息可能过时',
+      })
+    }
+    task.staleAt = next
   }
   task.updatedAt = Date.now()
   return null
@@ -1456,6 +1505,8 @@ export function applyOp(board, op, origin) {
             sessionId: '',
             workspaceId: '',
             contextSentAt: 0,
+            submittedAt: 0,
+            staleAt: 0,
             evidence: '',
             deliverables: task.deliverables.slice(),
             acceptedBy: '',
@@ -1626,8 +1677,11 @@ export function applyOp(board, op, origin) {
         if (gate !== null) return gate
       }
       const code = applyTaskPatch(task, op.patch)
-      // Leaving `done` invalidates the previous acceptance.
+      // Leaving `done` invalidates the previous acceptance. A card sent back to
+      // failed is a decision too, so the "report may be out of date" mark retires
+      // with it; any other move keeps it.
       if (code === null && task.status !== 'done') clearAcceptance(task)
+      if (code === null && task.status === 'failed') retireStale(task)
       return code
     }
     case 'task.move': {
@@ -1648,6 +1702,9 @@ export function applyOp(board, op, origin) {
       const before = task.status
       task.status = op.status
       clearAcceptance(task)
+      // Sending a card to failed is a decision; every other move (back to 进行中 so
+      // the Session can re-report, for instance) keeps the staleness mark.
+      if (op.status === 'failed') retireStale(task)
       task.updatedAt = Date.now()
       pushEvent(task, { at: task.updatedAt, kind: 'moved', from: before, to: op.status, by: isHumanOrigin(source) ? 'human' : 'agent' })
       return null
@@ -1732,6 +1789,11 @@ export function applyOp(board, op, origin) {
       }
       if (op.progress !== undefined) task.progress = clampPercent(op.progress, task.progress)
       if (op.blocked !== undefined) task.blocked = op.blocked === true
+      // The details below belong to this moment: everything submitted lands with a
+      // timestamp, and any "a later round may have outdated this" mark is retired,
+      // because the report that follows is newer than that round.
+      task.submittedAt = Date.now()
+      task.staleAt = 0
       if (op.status === 'failed') {
         task.status = 'failed'
         clearAcceptance(task)

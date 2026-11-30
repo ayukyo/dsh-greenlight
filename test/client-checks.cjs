@@ -20,7 +20,7 @@ if (!source.includes('return { inject, apply }')) {
 
 const exposed = source.replace(
   'return { inject, apply }',
-  'return { inject, apply, __test: { parseProjects, projectPercent, projectTone, serializeProjects, migrateLegacyTasks, deriveTitle, fill, shouldMoveToReview, nextStatusOf, buildDispatchPrompt, taskToneOf, pickAutoDispatchTask, normalizeTask } }',
+  'return { inject, apply, __test: { parseProjects, projectPercent, projectTone, serializeProjects, migrateLegacyTasks, deriveTitle, fill, shouldMoveToReview, nextStatusOf, buildDispatchPrompt, taskToneOf, pickAutoDispatchTask, normalizeTask, isReportOutdated, buildResubmitPrompt } }',
 )
 
 const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-greenlight-check-'))
@@ -1595,6 +1595,112 @@ const fakeCtx = {
   check('an unbound card stays disabled without the Session service',
     noServiceButton !== null && noServiceButton.props.disabled === true,
     noServiceButton === null ? 'no button on screen' : String(noServiceButton.props.disabled))
+
+  console.log('\n[28c] a report older than the conversation says so')
+  // The card cannot know that a Session went back to work - only the panel sees
+  // that. The rule is a pure function so it can be checked here; the wiring lives in
+  // the same effect that moves a stopped Session's card into review.
+  const staleCase = (previous, current, submittedAt, staleAt, roundStart) =>
+    testHelpers.isReportOutdated(previous, current, { submittedAt, staleAt }, roundStart)
+  const submitted = Date.now() - 60000
+  check('a round that began after the report marks the card',
+    staleCase(true, false, submitted, 0, submitted + 5000) === true)
+  check('a round that began before the report does not',
+    staleCase(true, false, submitted, 0, submitted - 5000) === false)
+  check('nothing was reported, so nothing can be out of date',
+    staleCase(true, false, 0, 0, submitted + 5000) === false)
+  check('an already-marked card is not marked twice',
+    staleCase(true, false, submitted, submitted + 9000, submitted + 5000) === false)
+  check('a Session still running is not a finished round',
+    staleCase(true, true, submitted, 0, submitted + 5000) === false)
+  check('a Session that was not running before has no round to end',
+    staleCase(undefined, false, submitted, 0, submitted + 5000) === false)
+
+  // The dispatch prompt now asks for a second report, because a conversation goes on
+  // after the first one (the "C" half of the fix).
+  const promptCard = { id: 't-again', title: '会继续讨论的卡', note: '', sessionId: 'sess-again', contextSentAt: 1 }
+  const promptProject = { id: 'p-again', name: '项目', materials: '', memory: [] }
+  const dispatchPrompt = testHelpers.buildDispatchPrompt(promptCard, promptProject)
+  check('the dispatch prompt asks for a fresh report if the work goes on',
+    dispatchPrompt.includes('如果提交之后又有了新的结论或改动'), dispatchPrompt.slice(-260))
+  check('the dispatch prompt still says not to close the card by hand',
+    dispatchPrompt.includes('不要自己把卡片标成 done'))
+
+  const resubmitPrompt = testHelpers.buildResubmitPrompt(
+    { ...promptCard, submittedAt: submitted, evidence: '上一轮写完了接口' },
+    promptProject,
+  )
+  check('the request names the old report and the card',
+    resubmitPrompt.includes('可能已经过时') && resubmitPrompt.includes('t-again') && resubmitPrompt.includes('上一轮写完了接口'),
+    resubmitPrompt.slice(0, 200))
+  check('the request asks for a submit, not a status change',
+    resubmitPrompt.includes('greenlight_task_submit') && resubmitPrompt.includes('不要自己把卡片标成 done'))
+
+  // On the card: a chip that says the text is old, and one button that can fix it.
+  sessionState.ids = ['sess-stale']
+  sessionState.byId = { 'sess-stale': { id: 'sess-stale', displayTitle: '继续干活的会话', running: false } }
+  prompted.length = 0
+  openedSessions.length = 0
+  await mount({
+    seedHost: hostBoard.normalizeBoard({
+      version: 12,
+      revision: 3200,
+      updatedAt: new Date().toISOString(),
+      projects: [{
+        id: 'p-stale',
+        name: '过时项目',
+        materials: '',
+        memory: [],
+        trash: [],
+        tasks: [
+          {
+            id: 't-stale', title: '结论已经变了的卡', status: 'review', progress: 100,
+            sessionId: 'sess-stale', contextSentAt: Date.now() - 90000,
+            submittedAt: Date.now() - 60000, staleAt: Date.now() - 1000,
+            evidence: '上一轮写的结论', claims: [], deliverables: [], pendingVerification: [],
+          },
+          {
+            id: 't-fresh', title: '刚提交的卡', status: 'review', progress: 100,
+            sessionId: 'sess-stale', contextSentAt: Date.now() - 90000,
+            submittedAt: Date.now() - 1000, acceptedBy: '', evidence: '刚写的结论',
+            claims: [], deliverables: [], pendingVerification: [],
+          },
+        ],
+      }],
+    }),
+  })
+  await settle(400)
+  const staleCard = cardOf('结论已经变了的卡')
+  const staleChip = staleCard === null
+    ? null
+    : findIn(staleCard, element => element.props
+      && typeof element.props.className === 'string'
+      && element.props.className.indexOf('dsh-board__chip--stale') >= 0)
+  check('the card says its report may be out of date',
+    Boolean(staleChip) && childText(staleChip) === '可能过时',
+    staleCard === null ? 'no card' : textOf().slice(0, 300))
+  check('a fresh report carries no such warning',
+    findIn(cardOf('刚提交的卡'), element => element.props
+      && typeof element.props.className === 'string'
+      && element.props.className.indexOf('dsh-board__chip--stale') >= 0) === undefined)
+  const askButton = byButtonText('要求重新提交')
+  check('the folded card offers to ask for a fresh report', askButton !== null, textOf().slice(0, 300))
+  check('the request is only offered for the out-of-date card',
+    findAll(element => element.type === 'button' && childText(element) === '要求重新提交').length === 1,
+    String(findAll(element => element.type === 'button' && childText(element) === '要求重新提交').length))
+  click(askButton)
+  await flush()
+  await settle(300)
+  check('the request goes into the bound Session',
+    prompted.length === 1 && prompted[0].sessionId === 'sess-stale',
+    JSON.stringify(prompted.map(entry => entry.sessionId)))
+  check('the prompt asks for the newest conclusions',
+    prompted.length === 1 && prompted[0].text.includes('greenlight_task_submit') && prompted[0].text.includes('t-stale'),
+    prompted.length === 1 ? prompted[0].text.slice(0, 160) : '')
+  const staleAfter = stored().projects[0].tasks.find(task => task.id === 't-stale')
+  check('the card goes back to 进行中 while the Session re-reports', staleAfter.status === 'running', staleAfter.status)
+  check('the old report is kept as evidence of what was claimed', staleAfter.evidence === '上一轮写的结论', staleAfter.evidence)
+  check('the warning stays until a new report lands', staleAfter.staleAt > 0, String(staleAfter.staleAt))
 
   console.log('\n[29] batch C1/C2: drag between columns and undo delete')
   await mount()

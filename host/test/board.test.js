@@ -925,6 +925,65 @@ test('next action and verification debt round-trip through a patch', () => {
   assert.equal(applyOp(board, { type: 'task.patch', projectId: 'p1', taskId: 't1', patch: { nextAction: 42 } }), 'invalid_field')
 })
 
+test('a submission is timestamped and a later round can mark the card out of date', () => {
+  const board = boardWithOneTask()
+  const task = board.projects[0].tasks[0]
+  assert.equal(task.submittedAt, 0)
+  assert.equal(task.staleAt, 0)
+
+  // Submitting stamps the report and retires any earlier staleness mark.
+  task.staleAt = 5
+  assert.equal(applyOp(board, {
+    type: 'task.submit', projectId: 'p1', taskId: 't1', progress: 100, evidence: '做完了',
+  }), null)
+  assert.ok(task.submittedAt > 0, 'the submission carries a timestamp')
+  assert.equal(task.staleAt, 0, 'a fresh report is not stale')
+
+  // The panel marks "the Session ran again after this report" - it is the only
+  // surface that can see Sessions. The mark adds a line to the trail once.
+  const before = task.events.length
+  assert.equal(applyOp(board, { type: 'task.patch', projectId: 'p1', taskId: 't1', patch: { staleAt: 111 } }), null)
+  assert.equal(task.staleAt, 111)
+  const staleEvents = () => task.events.filter(event => event.kind === 'stale')
+  assert.equal(staleEvents().length, 1, 'one line per transition')
+  assert.match(staleEvents()[0].note, /会话在提交之后又跑过/)
+  // A second mark while one is already set must not spam the trail.
+  assert.equal(applyOp(board, { type: 'task.patch', projectId: 'p1', taskId: 't1', patch: { staleAt: 222 } }), null)
+  assert.equal(task.staleAt, 222)
+  assert.equal(staleEvents().length, 1)
+  assert.equal(task.events.length > before, true)
+
+  // Only a positive timestamp is a mark; anything else is refused outright.
+  assert.equal(applyOp(board, { type: 'task.patch', projectId: 'p1', taskId: 't1', patch: { staleAt: 0 } }), 'invalid_field')
+  assert.equal(applyOp(board, { type: 'task.patch', projectId: 'p1', taskId: 't1', patch: { staleAt: 'x' } }), 'invalid_field')
+  assert.equal(task.staleAt, 222, 'a refused patch changes nothing')
+})
+
+test('a decision retires the out-of-date mark', () => {
+  // Human accept.
+  const accepted = boardWithOneTask()
+  const acceptedTask = accepted.projects[0].tasks[0]
+  acceptedTask.status = 'review'
+  acceptedTask.progress = 100
+  acceptedTask.evidence = '做完了'
+  acceptedTask.staleAt = 999
+  assert.equal(applyOp(accepted, { type: 'task.move', projectId: 'p1', taskId: 't1', status: 'done' }, 'ui'), null)
+  assert.equal(acceptedTask.status, 'done')
+  assert.equal(acceptedTask.acceptedBy, 'human')
+  assert.equal(acceptedTask.staleAt, 0)
+
+  // Sending the card back does the same: the report it was judging is behind us.
+  const rejected = boardWithOneTask()
+  const rejectedTask = rejected.projects[0].tasks[0]
+  rejectedTask.status = 'review'
+  rejectedTask.staleAt = 999
+  assert.equal(applyOp(rejected, {
+    type: 'task.patch', projectId: 'p1', taskId: 't1', patch: { status: 'failed', reviewReason: '不完整' },
+  }, 'ui'), null)
+  assert.equal(rejectedTask.status, 'failed')
+  assert.equal(rejectedTask.staleAt, 0)
+})
+
 test('blockOnDebt decides whether verification debt blocks automatic acceptance', () => {
   // The rule is on by default, so switching it off is what makes an open item a
   // warning only: the card then closes exactly as it used to.

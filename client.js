@@ -217,6 +217,13 @@ const MEMORY_PAGE = 6
       'task.requireHuman': '需要我验收',
       'task.requireHumanHint': '勾选后：即使自动验收的规则都满足，也要你点「通过」才完成',
       'task.requireHumanChip': '待我验收',
+      'task.stale': '可能过时',
+      'task.staleHint': '这张卡的完成说明早于会话的最后一轮：提交之后会话又跑过，结论可能已经变了',
+      'task.resubmit': '要求重新提交',
+      'task.resubmitting': '已发出…',
+      'task.resubmitHint': '往这个会话发一句：把最近这轮的新结论重新提交到卡片',
+      'task.resubmitNoSession': '这张卡还没有绑定会话，先绑定或派活',
+      'task.resubmitFailed': '发不出重新提交的提示词',
       'task.delete': '删除子任务',
       'task.linkedMemory': '条记忆',
       'task.done': '已完成',
@@ -477,6 +484,13 @@ const MEMORY_PAGE = 6
       'task.requireHuman': 'Needs my acceptance',
       'task.requireHumanHint': 'While checked: even when every automatic rule passes, the card waits for your 通过 click',
       'task.requireHumanChip': 'Awaiting me',
+      'task.stale': 'May be out of date',
+      'task.staleHint': 'The report on this card predates the Session\u2019s last round: it kept working after submitting, so the conclusions may have moved on',
+      'task.resubmit': 'Ask for a fresh report',
+      'task.resubmitting': 'Asked…',
+      'task.resubmitHint': 'Send this Session one line: submit the newest conclusions to the card',
+      'task.resubmitNoSession': 'This card has no Session yet; bind or dispatch one first',
+      'task.resubmitFailed': 'Could not send the request',
       'task.delete': 'Delete subtask',
       'task.linkedMemory': 'memory entries',
       'task.done': 'Done',
@@ -2552,6 +2566,16 @@ const MEMORY_PAGE = 6
   border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 32%, transparent);
   color: var(--dsw-alias-state-warn-primary);
 }
+.dsh-board__chip--stale {
+  /* "The report may be out of date" is a warning about the card's own text, so it
+     borrows the warning tone the archived Session chip uses - never the red of a
+     failure, because nothing failed, and never green, which this board reserves
+     for the human's pass. */
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 32%, transparent);
+  color: var(--dsw-alias-state-warn-primary);
+  font-weight: 500;
+}
 .dsh-board__chipRow {
   display: flex;
   flex-wrap: wrap;
@@ -2847,6 +2871,15 @@ const MEMORY_PAGE = 6
         events: Array.isArray(item.events) ? item.events : [],
         acceptedBy: item.acceptedBy === 'auto' || item.acceptedBy === 'human' ? item.acceptedBy : '',
         acceptedAt: typeof item.acceptedAt === 'number' && isFinite(item.acceptedAt) ? item.acceptedAt : 0,
+        // When the executor last reported the card, and whether a later round of
+        // its Session made that report older than the conversation. Both are read
+        // straight through: the panel only writes the second one.
+        submittedAt: typeof item.submittedAt === 'number' && isFinite(item.submittedAt) && item.submittedAt > 0
+          ? item.submittedAt
+          : 0,
+        staleAt: typeof item.staleAt === 'number' && isFinite(item.staleAt) && item.staleAt > 0
+          ? item.staleAt
+          : 0,
         acceptance: item.acceptance !== null && typeof item.acceptance === 'object' && Array.isArray(item.acceptance.reasons)
           ? item.acceptance
           : null,
@@ -4133,9 +4166,116 @@ const MEMORY_PAGE = 6
         '开工时先用 greenlight_task_update 把这张卡片置为 running（可同时写 nextAction）。',
         '完成后用 greenlight_task_submit 提交完成说明、验证项（claims）与交付物路径，让 Host 自动验收；',
         '不要自己把卡片标成 done。',
+        // Submitting once is not the end of the work: a conversation usually goes on,
+        // and the card would keep an older report that still looks current.
+        '如果提交之后又有了新的结论或改动，请再调用一次 greenlight_task_submit 把完成说明、验证项与交付物更新到最新，',
+        '并写清楚哪些旧结论已经被取代。',
         '需要补资料时用 greenlight_materials 写回项目资料；有结论时用 greenlight_memory_add 记进项目记忆。',
       )
       return lines.join('\n')
+    }
+
+    /**
+     * Readable local time for a prompt, or '' when there is nothing to print.
+     * @param at - epoch milliseconds, 0 when unset.
+     * @returns the formatted time, or an empty string.
+     */
+    function describeWhen(at) {
+      if (typeof at !== 'number' || !isFinite(at) || at <= 0) return ''
+      try {
+        return new Date(at).toLocaleString()
+      } catch (error) {
+        return ''
+      }
+    }
+
+    /**
+     * The prompt asking a Session to re-report a card whose current report is older
+     * than the conversation.
+     *
+     * The card is not rewritten here: the executor is the one that knows what the
+     * new conclusion is, so it submits again and the Host stamps a fresh report.
+     * @param task - the card whose details may be out of date.
+     * @param project - project holding it.
+     * @returns the prompt text.
+     */
+    function buildResubmitPrompt(task, project) {
+      const lines = [
+        '看板上这张卡片的完成说明，是在会话继续之前写的，可能已经过时。',
+        '',
+        '项目：' + project.name + '（projectId：' + project.id + '）',
+        '卡片：' + task.title,
+        'taskId：' + task.id,
+      ]
+      const reportedAt = describeWhen(task.submittedAt)
+      if (reportedAt !== '') lines.push('上次提交时间：' + reportedAt)
+      if (task.evidence !== '') lines.push('', '上次的完成说明：', task.evidence)
+      lines.push(
+        '',
+        '请把最近这轮的新结论与改动整理一下，再调用一次 greenlight_task_submit：',
+        '完成说明（evidence）写最新的，验证项（claims）按实际验证情况重写，交付物（deliverables）用最新的路径；',
+        '并说明哪些旧结论已经被取代。还没验证的事写进 pendingVerification，不要用一句完成说明盖过去。',
+        '不要自己把卡片标成 done。',
+      )
+      return lines.join('\n')
+    }
+
+    /**
+     * Whether a Session round began after the card's last report, which leaves the
+     * details on the card describing an older state of the work.
+     *
+     * Only a browser can answer this: it is the surface that watches Sessions. The
+     * two timestamps come from the same machine (the Host stores the report time,
+     * the panel stamps the round start), so comparing them is meaningful.
+     * @param previousRunning - the Session's running flag on the previous pass.
+     * @param currentRunning - the Session's running flag now.
+     * @param task - the card: its last report time and its current mark.
+     * @param roundStartedAt - when the round that just ended began.
+     * @returns whether the card should be marked as possibly out of date.
+     */
+    function isReportOutdated(previousRunning, currentRunning, task, roundStartedAt) {
+      if (previousRunning !== true || currentRunning === true) return false
+      // Nothing was reported yet: there is no report to be out of date.
+      if (!(task.submittedAt > 0)) return false
+      if (task.staleAt > 0) return false
+      if (!(roundStartedAt > 0)) return false
+      return roundStartedAt > task.submittedAt
+    }
+
+    /**
+     * Send one prompt into a Session, on the queue channel.
+     *
+     * Dispatch and "ask for a fresh report" differ only in the text they send, so
+     * the transport lives here once: retain the Session, wait until it is ready,
+     * queue the prompt, release it. A refusal is surfaced to the caller.
+     * @param sessions - the Session Controller service.
+     * @param sessionId - the Session to write into.
+     * @param text - the prompt text.
+     * @returns nothing; throws when the Session refuses the prompt.
+     */
+    async function promptSession(sessions, sessionId, text) {
+      const parts = [{ type: 'text', text }]
+      const send = async (reference) => {
+        await reference.ready
+        return reference.binding.session.prompt(parts, 'queue')
+      }
+      let outcome
+      if (typeof sessions.using === 'function') {
+        outcome = await sessions.using(sessionId, { source: 'greenlight' }, send)
+      } else {
+        const reference = sessions.retain(sessionId, { source: 'greenlight' })
+        try {
+          outcome = await send(reference)
+        } finally {
+          reference.release()
+        }
+      }
+      if (outcome !== null && outcome !== undefined && outcome.ok === false) {
+        const failure = outcome.error
+        throw new Error(failure !== null && failure !== undefined && typeof failure.message === 'string'
+          ? failure.message
+          : 'prompt refused')
+      }
     }
 
     /* ---------------------------------------------------------------- glyphs */
@@ -4402,6 +4542,8 @@ const MEMORY_PAGE = 6
       const [editingTitle, setEditingTitle] = React.useState(false)
       const [reason, setReason] = React.useState('')
       const [dispatchBusy, setDispatchBusy] = React.useState(false)
+      const [resubmitBusy, setResubmitBusy] = React.useState(false)
+      const [resubmitError, setResubmitError] = React.useState('')
       const [dispatchError, setDispatchError] = React.useState('')
       const [claimDraft, setClaimDraft] = React.useState({ what: '', how: '', layer: 'unit', outcome: 'pass' })
       // The card is folded by default: a column of forty cards must read as a
@@ -4473,6 +4615,23 @@ const MEMORY_PAGE = 6
         setReason('')
       }
 
+      // Ask the Session for a fresh report. The card keeps its old text; what
+      // changes is that the Session is told the report is behind the conversation.
+      const askResubmit = () => {
+        setResubmitBusy(true)
+        setResubmitError('')
+        const settle = async () => {
+          try {
+            await actions.resubmit()
+          } catch (error) {
+            setResubmitError(messageOf(error))
+          } finally {
+            setResubmitBusy(false)
+          }
+        }
+        void settle()
+      }
+
       // The folded card keeps one line of chips: what is worth knowing before
       // the card is opened. Everything else waits in the details.
       const metadataChips = []
@@ -4490,6 +4649,17 @@ const MEMORY_PAGE = 6
       }
       if (task.requireHuman === true) {
         metadataChips.push(h('span', { key: 'requireHuman', className: 'dsh-board__chip' }, t('task.requireHumanChip')))
+      }
+      // The report on this card is older than the conversation behind it. It is a
+      // warning, not a verdict: the text stays as it was written, and the card says
+      // so before a human judges it.
+      if (task.staleAt > 0) {
+        metadataChips.push(h('span', {
+          key: 'stale',
+          className: 'dsh-board__chip dsh-board__chip--stale',
+          'data-stale': 'true',
+          title: t('task.staleHint'),
+        }, t('task.stale')))
       }
       // A bound Session is part of the card's state, not its detail: the folded
       // card carries its title and the running/idle dot.
@@ -4683,6 +4853,18 @@ const MEMORY_PAGE = 6
           }, sessionArchived
             ? t('task.sessionGone')
             : dispatchBusy ? t('task.dispatching') : armed ? t('task.openSession') : t('task.dispatch')),
+          // The report on file is older than the conversation, so offer the one
+          // action that fixes it: ask the Session to report again. It sits before
+          // the review answers because it is a request, not a decision.
+          task.staleAt > 0
+            ? h('button', {
+              type: 'button',
+              className: 'dsh-board__ghost dsh-board__ghost--go',
+              disabled: resubmitBusy || task.sessionId === '',
+              title: t('task.resubmitHint'),
+              onClick: askResubmit,
+            }, resubmitBusy ? t('task.resubmitting') : t('task.resubmit'))
+            : null,
           // Only a card in review pays for the two answers. Accept is this board's
           // own green light: green means the card is done, red means it goes back.
           // A filled black commit would read as "just another primary" next to the
@@ -4707,6 +4889,9 @@ const MEMORY_PAGE = 6
         dispatchError === ''
           ? null
           : h('p', { className: 'dsh-board__error', role: 'alert' }, t('task.dispatchFailed') + '：' + dispatchError),
+        resubmitError === ''
+          ? null
+          : h('p', { className: 'dsh-board__error', role: 'alert' }, t('task.resubmitFailed') + '：' + resubmitError),
         // The description does not print on a folded card: it was a second block of
         // text under a title that already says what the card is about, and the user
         // asked for it to go. It is still the card's data - edited in the field
@@ -5276,6 +5461,9 @@ const MEMORY_PAGE = 6
           },
           remove: () => { actions.deleteTask(task.id) },
           openOrDispatch: () => actions.openOrDispatch(task.id),
+          // "The report on file is older than the conversation": ask the Session to
+          // report again, and let the card go back to 进行中 while it does.
+          resubmit: () => actions.resubmit(task.id),
           linkSession: (sessionId) => { actions.updateTask(task.id, { sessionId }) },
           unbindSession: () => { actions.updateTask(task.id, { sessionId: '' }) },
           workspace: (value) => { actions.updateTask(task.id, { workspaceId: value }) },
@@ -5289,8 +5477,12 @@ const MEMORY_PAGE = 6
         },
       })
 
-      // A Session that stopped running moves its card into review, never to done.
+      // A Session that stopped running moves its card into review, never to done. The
+      // same transition is where a card learns that its report may be out of date:
+      // if the round that just ended began after the last submission, the details on
+      // the card describe an older state of the work than the conversation does.
       const runningRef = React.useRef({})
+      const roundStartRef = React.useRef({})
       React.useEffect(() => {
         const previous = runningRef.current
         const current = {}
@@ -5298,9 +5490,15 @@ const MEMORY_PAGE = 6
           if (task.sessionId === '') continue
           const summary = summaries[task.id]
           if (summary === null || summary === undefined) continue
-          current[task.id] = summary.running === true
-          if (shouldMoveToReview(previous[task.id], summary.running === true, task.status)) {
+          const running = summary.running === true
+          current[task.id] = running
+          if (running && previous[task.id] !== true) roundStartRef.current[task.id] = Date.now()
+          const roundStartedAt = roundStartRef.current[task.id]
+          if (shouldMoveToReview(previous[task.id], running, task.status)) {
             actions.moveTask(task.id, task.status, 'review')
+          }
+          if (isReportOutdated(previous[task.id], running, task, roundStartedAt)) {
+            actions.markStale(task.id, roundStartedAt)
           }
         }
         runningRef.current = current
@@ -6435,26 +6633,9 @@ const MEMORY_PAGE = 6
           const sessions = services.sessions
           if (sessions === undefined || sessions === null) throw new Error('no session service')
           const text = buildDispatchPrompt(task, project)
-          const parts = [{ type: 'text', text }]
-          const send = async (reference) => {
-            await reference.ready
-            return reference.binding.session.prompt(parts, 'queue')
-          }
-          let outcome
-          if (typeof sessions.using === 'function') {
-            outcome = await sessions.using(sessionId, { source: 'greenlight' }, send)
-          } else {
-            const reference = sessions.retain(sessionId, { source: 'greenlight' })
-            try {
-              outcome = await send(reference)
-            } finally {
-              reference.release()
-            }
-          }
-          if (outcome !== null && outcome !== undefined && outcome.ok === false) {
-            const failure = outcome.error
-            throw new Error(failure !== null && failure !== undefined && typeof failure.message === 'string' ? failure.message : 'prompt refused')
-          }
+          // One transport for both prompts: dispatch and "ask for a fresh report"
+          // differ only in what they say.
+          await promptSession(sessions, sessionId, text)
           actions.moveTask(taskId, task.status, 'running')
           // The Session now holds the board context: record it on the card, both
           // in the mirror (the button switches at once) and on the Host. The
@@ -6492,6 +6673,34 @@ const MEMORY_PAGE = 6
             return actions.dispatch(taskId, sessionId)
           }
           throw new Error('no project')
+        },
+        // The panel is the only surface that sees Sessions, so it is the one that
+        // raises this flag: a round began after the card's last report, which makes
+        // that report older than the work. Nothing on the card is rewritten - the
+        // reader is told the text is old, and the executor is asked to re-report.
+        markStale: (taskId, at) => {
+          if (selectedProjectId === '') return
+          const when = typeof at === 'number' && isFinite(at) && at > 0 ? at : Date.now()
+          replaceProject(selectedProjectId, entry => ({
+            ...entry,
+            tasks: entry.tasks.map(task => (task.id === taskId ? { ...task, staleAt: when } : task)),
+          }))
+          sync.enqueue([{ type: 'task.patch', projectId: selectedProjectId, taskId, patch: { staleAt: when } }])
+        },
+        // "Ask for a fresh report": the card keeps its old text (it is evidence of
+        // what was claimed), the Session is asked to submit again, and the card goes
+        // back to 进行中 so the run that follows lands in review the usual way.
+        resubmit: async (taskId) => {
+          if (selectedProjectId === '' || services === undefined || services === null) throw new Error('no service')
+          const project = projects.find(entry => entry.id === selectedProjectId)
+          const task = project === undefined ? undefined : project.tasks.find(entry => entry.id === taskId)
+          if (project === undefined || task === undefined) throw new Error('no task')
+          if (task.sessionId === '') throw new Error(t('task.resubmitNoSession'))
+          const sessions = services.sessions
+          if (sessions === undefined || sessions === null) throw new Error('no session service')
+          await promptSession(sessions, task.sessionId, buildResubmitPrompt(task, project))
+          if (task.status !== 'running') actions.moveTask(taskId, task.status, 'running')
+          return true
         },
         createSession: async (taskId) => {
           if (services === undefined || services === null || services.sessions === undefined) return ''
