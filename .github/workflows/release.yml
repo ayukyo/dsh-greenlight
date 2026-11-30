@@ -11,14 +11,16 @@ name: publish
 # Release steps:
 #   1. bump package.json version and add the CHANGELOG section
 #   2. git tag -a vX.Y.Z -m "..." && git push origin vX.Y.Z
-#   3. this workflow publishes; the tag then carries a GitHub Release created by hand
+#   3. this workflow publishes the package and creates the GitHub Release from the
+#      CHANGELOG section of that version - both halves, so the Releases page
+#      cannot drift away from npm again
 on:
   push:
     tags:
       - 'v*'
 
 permissions:
-  contents: read
+  contents: write # create the GitHub Release for this tag
   id-token: write # required for Trusted Publishing and provenance
 
 jobs:
@@ -68,3 +70,26 @@ jobs:
       - name: Publish
         if: steps.check.outputs.skip != 'true'
         run: npm publish --access public --provenance
+
+      # The tag carries a GitHub Release whose notes are the CHANGELOG section of
+      # this version. Leaving this to a human is how the Releases page fell five
+      # tags behind, so the workflow owns it now.
+      #
+      # It runs even when the publish step above was skipped: re-pushing an old tag
+      # then backfills a missing release instead of failing, and an existing
+      # release is left untouched so a re-run stays green.
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::notice::the release for $tag already exists; leaving it alone."
+            exit 0
+          fi
+          node .github/scripts/release-notes.mjs "$version" "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/title.txt"
+          gh release create "$tag" \
+            --title "$(cat "$RUNNER_TEMP/title.txt")" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --latest

@@ -23,7 +23,9 @@ DSH 没有"第三方提交到官方目录"的入口。实测当前 profile 的 `
 ### 推荐：推 tag 由 CI 发布（Trusted Publishing，免 2FA）
 
 `.github/workflows/release.yml` 已就绪：推 `v*` tag 时校验 tag 与 `package.json` 版本一致、
-跑两套测试、然后 `npm publish --provenance`。需要在 npmjs.com 配一次链接：
+跑两套测试、然后 `npm publish --provenance`，最后用仓库自带的 `GITHUB_TOKEN` 建 GitHub Release
+（标题与正文取自该版本的 `CHANGELOG.md` 段落，走 `.github/scripts/release-notes.mjs`；tag 上已有
+release 就跳过，所以重推旧 tag 只会补建、不会重复或报错）。需要在 npmjs.com 配一次链接：
 
 > package → Settings → Trusted publishing → GitHub
 > 仓库 `ayukyo/dsh-greenlight`、工作流 `release.yml`、environment 留空
@@ -128,3 +130,9 @@ npm view dsh-greenlight repository.url # 应当是 git+https://github.com/ayukyo
 - [ ] README 顶部 `npm version` 徽章指向的包名正确
 - [ ] `repository` / `homepage` / `bugs` 三个字段仍指向本仓库
 - [ ] 打包后 `files` 列表未意外包含本地数据（`board.json` 之类由 `.gitignore` 挡在仓库外）
+
+发布后核对：
+
+- [ ] GitHub Release 跟着 tag 出现了，且 `Releases → Latest` 是刚发的版本
+  （CI 自动建；万一漏了，重推同一个 tag 会跳过 npm、只补建 release）
+- [ ] `npm view dsh-greenlight version` 与 GitHub Release 的 tag 一致

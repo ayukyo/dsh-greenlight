@@ -65,7 +65,7 @@ POST http://127.0.0.1:9540/greenlight/ops
 
 ## 发布
 
-见 [`PUBLISHING.md`](./PUBLISHING.md)。摘要：只有用户明确说「发版」才发；改版本 → 写 CHANGELOG → 跑两套测试 → 提交 → `git tag -a vX.Y.Z` → `push --tags` → CI 用 Trusted Publishing 发布；发完下载 registry 上的 tarball 校验内容与隐私。
+见 [`PUBLISHING.md`](./PUBLISHING.md)。摘要：只有用户明确说「发版」才发；改版本 → 写 CHANGELOG → 跑两套测试 → 提交 → `git tag -a vX.Y.Z` → `push --tags` → CI 用 Trusted Publishing 发布并自动建 GitHub Release；发完下载 registry 上的 tarball 校验内容与隐私。
 
 ## 隐私
 
