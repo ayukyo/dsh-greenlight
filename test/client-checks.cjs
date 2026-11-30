@@ -1615,6 +1615,10 @@ const fakeCtx = {
     staleCase(true, true, submitted, 0, submitted + 5000) === false)
   check('a Session that was not running before has no round to end',
     staleCase(undefined, false, submitted, 0, submitted + 5000) === false)
+  check('an accepted card is left alone even after a later round',
+    testHelpers.isReportOutdated(true, false, { submittedAt: submitted, staleAt: 0, status: 'done' }, submitted + 5000) === false)
+  check('the same card in review is marked',
+    testHelpers.isReportOutdated(true, false, { submittedAt: submitted, staleAt: 0, status: 'review' }, submitted + 5000) === true)
   // The panel reads the report time itself, and must apply the same fallback as the
   // Host: an existing board has no `submittedAt` on any card, and without it the
   // check above could never fire for a single one of them.

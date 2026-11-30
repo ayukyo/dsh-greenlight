@@ -4259,6 +4259,9 @@ const MEMORY_PAGE = 6
      */
     function isReportOutdated(previousRunning, currentRunning, task, roundStartedAt) {
       if (previousRunning !== true || currentRunning === true) return false
+      // An accepted card has been decided already; a Session that keeps working
+      // afterwards is new work, not an outdated verdict on this one.
+      if (task.status === 'done') return false
       // Nothing was reported yet: there is no report to be out of date.
       if (!(task.submittedAt > 0)) return false
       if (task.staleAt > 0) return false

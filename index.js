@@ -14,7 +14,8 @@ import { join } from 'node:path'
 import { archivePathFor, createArchiver } from './host/archive.js'
 import { createStore } from './host/store.js'
 import { createBoardRoutes } from './host/routes.js'
-import { createBoardTools } from './host/tools.js'
+import { collectStaleReports, createSessionLogStat } from './host/session-activity.js'
+import { createBoardTools, runOp } from './host/tools.js'
 
 /** Plugin name shown in Cordis diagnostics. */
 export const name = 'greenlight'
@@ -105,6 +106,50 @@ export function apply(ctx, config) {
       }
     }
   }, 'greenlight: http routes')
+
+  // The panel notices a Session finishing another round, but only while it is open.
+  // This slow sweep is the backstop for the closed case: one `stat` per bound
+  // Session, nothing read, and nothing at all when no card is a candidate. Off when
+  // the interval is 0.
+  const sweepMs = typeof config === 'object' && config !== null && typeof config.staleSweepMs === 'number'
+    ? config.staleSweepMs
+    : 60000
+  if (sweepMs > 0) {
+    const sessionsDir = typeof config === 'object' && config !== null && typeof config.sessionsDir === 'string' && config.sessionsDir !== ''
+      ? config.sessionsDir
+      : join(homedir(), '.dsh', 'sessions')
+    const statSession = createSessionLogStat(sessionsDir)
+    ctx.effect(() => {
+      let running = false
+      const tick = async () => {
+        if (running) return
+        running = true
+        try {
+          const board = store.snapshot()
+          const marks = collectStaleReports(board, { statSession, now: Date.now() })
+          for (const mark of marks) {
+            try {
+              await runOp(store, {
+                type: 'task.patch',
+                projectId: mark.projectId,
+                taskId: mark.taskId,
+                patch: { staleAt: mark.at },
+              }, archiver)
+            } catch (error) {
+              /* one card failing must not stop the rest */
+            }
+          }
+        } catch (error) {
+          /* the sweep is a convenience: the panel's own observation still works */
+        } finally {
+          running = false
+        }
+      }
+      const timer = setInterval(() => { void tick() }, sweepMs)
+      if (typeof timer.unref === 'function') timer.unref()
+      return () => clearInterval(timer)
+    }, 'greenlight: stale report sweep')
+  }
 
   const mountTools = (registry) => {
     if (registry === undefined || registry === null || typeof registry.register !== 'function') {

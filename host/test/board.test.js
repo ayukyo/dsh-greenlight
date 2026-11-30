@@ -984,10 +984,14 @@ test('a submission is timestamped and a later round can mark the card out of dat
   assert.equal(staleEvents().length, 1)
   assert.equal(task.events.length > before, true)
 
-  // Only a positive timestamp is a mark; anything else is refused outright.
-  assert.equal(applyOp(board, { type: 'task.patch', projectId: 'p1', taskId: 't1', patch: { staleAt: 0 } }), 'invalid_field')
+  // 0 retires the mark through the same surface that sets it; a negative or
+  // non-numeric value is still a mistake and changes nothing.
+  assert.equal(applyOp(board, { type: 'task.patch', projectId: 'p1', taskId: 't1', patch: { staleAt: 0 } }), null)
+  assert.equal(task.staleAt, 0, 'zero retires the mark')
+  assert.equal(staleEvents().length, 1, 'retiring adds no line to the trail')
+  assert.equal(applyOp(board, { type: 'task.patch', projectId: 'p1', taskId: 't1', patch: { staleAt: -5 } }), 'invalid_field')
   assert.equal(applyOp(board, { type: 'task.patch', projectId: 'p1', taskId: 't1', patch: { staleAt: 'x' } }), 'invalid_field')
-  assert.equal(task.staleAt, 222, 'a refused patch changes nothing')
+  assert.equal(task.staleAt, 0, 'a refused patch changes nothing')
 })
 
 test('a decision retires the out-of-date mark', () => {

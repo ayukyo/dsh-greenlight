@@ -135,7 +135,7 @@ function optionalBoolean(args, key) {
  * @param archiver - cold storage for archive operations.
  * @returns the committed board.
  */
-async function runOp(store, op, archiver) {
+export async function runOp(store, op, archiver) {
   let code = null
   // Archive work is ordered around the board commit: save first when archiving,
   // restore the board first and drop from cold storage only after it commits.

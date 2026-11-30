@@ -1420,13 +1420,15 @@ function applyTaskPatch(task, patch) {
       .slice(0, 20)
   }
   if ('staleAt' in patch) {
-    const next = typeof patch.staleAt === 'number' && Number.isFinite(patch.staleAt) && patch.staleAt > 0
+    // 0 retires the mark (a card whose report is current again); anything else has
+    // to be a real timestamp, so a typo cannot silently become "a moment in 1970".
+    const next = typeof patch.staleAt === 'number' && Number.isFinite(patch.staleAt) && patch.staleAt >= 0
       ? patch.staleAt
       : NaN
     if (Number.isNaN(next)) return 'invalid_field'
     // One event per transition, not per patch: the panel re-sends this mark
     // whenever a round ends, and the trail should read like a timeline.
-    if (task.staleAt === 0) {
+    if (task.staleAt === 0 && next > 0) {
       pushEvent(task, {
         at: next,
         kind: 'stale',
