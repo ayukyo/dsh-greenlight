@@ -1722,6 +1722,54 @@ const fakeCtx = {
   check('the card goes back to 进行中 while the Session re-reports', staleAfter.status === 'running', staleAfter.status)
   check('the old report is kept as evidence of what was claimed', staleAfter.evidence === '上一轮写的结论', staleAfter.evidence)
   check('the warning stays until a new report lands', staleAfter.staleAt > 0, String(staleAfter.staleAt))
+  // The click moved the card to 进行中, so the request it just sent is in flight:
+  // offering it again would let the same card be asked twice.
+  const staleButtonIn = (title) => findIn(cardOf(title), element => element.props
+    && typeof element.props.className === 'string'
+    && element.props.className.indexOf('dsh-board__chip--stale') >= 0)
+  check('a card that was just sent back does not offer the request again',
+    staleButtonIn('结论已经变了的卡') === undefined, textOf().slice(0, 240))
+
+  // Same rule for a Session that is running right now: a round is already in
+  // flight, so the card waits instead of sending a second request.
+  sessionState.ids = ['sess-busy', 'sess-idle']
+  sessionState.byId = {
+    'sess-busy': { id: 'sess-busy', displayTitle: '正在跑的会话', running: true },
+    'sess-idle': { id: 'sess-idle', displayTitle: '空闲的会话', running: false },
+  }
+  await mount({
+    seedHost: hostBoard.normalizeBoard({
+      version: 12,
+      revision: 3300,
+      updatedAt: new Date().toISOString(),
+      projects: [{
+        id: 'p-busy',
+        name: '在跑的会话',
+        materials: '',
+        memory: [],
+        trash: [],
+        tasks: [
+          {
+            id: 't-busy', title: '会话正在跑的卡', status: 'review', progress: 100,
+            sessionId: 'sess-busy', contextSentAt: Date.now() - 90000,
+            submittedAt: Date.now() - 60000, staleAt: Date.now() - 1000,
+            evidence: '旧结论', claims: [], deliverables: [], pendingVerification: [],
+          },
+          {
+            id: 't-idle', title: '会话空闲的卡', status: 'review', progress: 100,
+            sessionId: 'sess-idle', contextSentAt: Date.now() - 90000,
+            submittedAt: Date.now() - 60000, staleAt: Date.now() - 1000,
+            evidence: '旧结论', claims: [], deliverables: [], pendingVerification: [],
+          },
+        ],
+      }],
+    }),
+  })
+  await settle(400)
+  check('a card whose Session is running is not asked again', staleButtonIn('会话正在跑的卡') === undefined,
+    textOf().slice(0, 240))
+  check('an idle Session\'s card still offers the request', staleButtonIn('会话空闲的卡') !== undefined,
+    textOf().slice(0, 240))
 
   console.log('\n[29] batch C1/C2: drag between columns and undo delete')
   await mount()

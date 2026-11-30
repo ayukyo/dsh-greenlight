@@ -4702,7 +4702,14 @@ const MEMORY_PAGE = 6
       // control that does it, so a folded card carries a single element instead of a
       // warning plus a button that repeats it. The text on the card is never
       // rewritten - only the Session is asked to report again.
-      if (task.staleAt > 0) {
+      //
+      // It is hidden while somebody is already on it: a card moved to 进行中 by this
+      // very click, or a Session that is running right now, has a round in flight,
+      // and offering the request again would only queue it twice. The mark itself
+      // stays, so a Session that stops without re-reporting brings the card back to
+      // 待验收 still wearing its warning - which is when the request is useful again.
+      const sessionRunning = summary !== null && summary !== undefined && summary.running === true
+      if (task.staleAt > 0 && task.status !== 'running' && !sessionRunning) {
         metadataChips.push(h('button', {
           key: 'stale',
           type: 'button',
