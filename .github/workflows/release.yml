@@ -89,7 +89,10 @@ jobs:
             exit 0
           fi
           node .github/scripts/release-notes.mjs "$version" "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/title.txt"
+          # --verify-tag: this job runs on a tag push, so the tag must already exist.
+          # Without the flag gh would quietly create one from the default branch.
           gh release create "$tag" \
             --title "$(cat "$RUNNER_TEMP/title.txt")" \
             --notes-file "$RUNNER_TEMP/notes.md" \
+            --verify-tag \
             --latest
