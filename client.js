@@ -2846,6 +2846,29 @@ const MEMORY_PAGE = 6
      * @param item - candidate from the stored document.
      * @returns a normalized subtask, or null when the entry is unusable.
      */
+    /**
+     * When a card's last report was filed.
+     *
+     * Mirrors the Host's fallback on purpose: a document written before
+     * `submittedAt` existed has no stamp, and the report time is recoverable from
+     * the verdict attached to that report. Without the fallback the panel would
+     * read 0 for every card on an existing board and never warn about any of them.
+     * @param item - candidate subtask.
+     * @returns the report time, or 0 when the card was never reported.
+     */
+    function derivedSubmittedAt(item) {
+      if (typeof item.submittedAt === 'number' && isFinite(item.submittedAt) && item.submittedAt > 0) {
+        return item.submittedAt
+      }
+      const acceptance = item.acceptance !== null && typeof item.acceptance === 'object' && typeof item.acceptance.at === 'number'
+        ? item.acceptance.at
+        : 0
+      if (acceptance > 0) return acceptance
+      if (typeof item.acceptedAt === 'number' && isFinite(item.acceptedAt) && item.acceptedAt > 0) return item.acceptedAt
+      if (typeof item.evidence !== 'string' || item.evidence.trim() === '') return 0
+      return typeof item.updatedAt === 'number' && isFinite(item.updatedAt) && item.updatedAt > 0 ? item.updatedAt : 1
+    }
+
     function normalizeTask(item) {
       if (item === null || typeof item !== 'object') return null
       if (typeof item.title !== 'string') return null
@@ -2873,10 +2896,11 @@ const MEMORY_PAGE = 6
         acceptedAt: typeof item.acceptedAt === 'number' && isFinite(item.acceptedAt) ? item.acceptedAt : 0,
         // When the executor last reported the card, and whether a later round of
         // its Session made that report older than the conversation. Both are read
-        // straight through: the panel only writes the second one.
-        submittedAt: typeof item.submittedAt === 'number' && isFinite(item.submittedAt) && item.submittedAt > 0
-          ? item.submittedAt
-          : 0,
+        // straight through: the panel only writes the second one. A card written
+        // before `submittedAt` existed gets the time of the verdict that was
+        // attached to its report - the same fallback the Host applies, or the
+        // staleness check would never fire for any card on an existing board.
+        submittedAt: derivedSubmittedAt(item),
         staleAt: typeof item.staleAt === 'number' && isFinite(item.staleAt) && item.staleAt > 0
           ? item.staleAt
           : 0,
@@ -5477,12 +5501,11 @@ const MEMORY_PAGE = 6
         },
       })
 
-      // A Session that stopped running moves its card into review, never to done. The
-      // same transition is where a card learns that its report may be out of date:
-      // if the round that just ended began after the last submission, the details on
-      // the card describe an older state of the work than the conversation does.
+      // A Session that stopped running moves its card into review, never to done. This
+      // only sees the open project, which is all a column move needs; the "this
+      // report may be out of date" mark is observed page-wide instead, because it
+      // has to fire for cards in projects nobody is looking at.
       const runningRef = React.useRef({})
-      const roundStartRef = React.useRef({})
       React.useEffect(() => {
         const previous = runningRef.current
         const current = {}
@@ -5492,13 +5515,8 @@ const MEMORY_PAGE = 6
           if (summary === null || summary === undefined) continue
           const running = summary.running === true
           current[task.id] = running
-          if (running && previous[task.id] !== true) roundStartRef.current[task.id] = Date.now()
-          const roundStartedAt = roundStartRef.current[task.id]
           if (shouldMoveToReview(previous[task.id], running, task.status)) {
             actions.moveTask(task.id, task.status, 'review')
-          }
-          if (isReportOutdated(previous[task.id], running, task, roundStartedAt)) {
-            actions.markStale(task.id, roundStartedAt)
           }
         }
         runningRef.current = current
@@ -6678,14 +6696,14 @@ const MEMORY_PAGE = 6
         // raises this flag: a round began after the card's last report, which makes
         // that report older than the work. Nothing on the card is rewritten - the
         // reader is told the text is old, and the executor is asked to re-report.
-        markStale: (taskId, at) => {
-          if (selectedProjectId === '') return
+        markStale: (projectId, taskId, at) => {
+          if (typeof projectId !== 'string' || projectId === '') return
           const when = typeof at === 'number' && isFinite(at) && at > 0 ? at : Date.now()
-          replaceProject(selectedProjectId, entry => ({
+          replaceProject(projectId, entry => ({
             ...entry,
             tasks: entry.tasks.map(task => (task.id === taskId ? { ...task, staleAt: when } : task)),
           }))
-          sync.enqueue([{ type: 'task.patch', projectId: selectedProjectId, taskId, patch: { staleAt: when } }])
+          sync.enqueue([{ type: 'task.patch', projectId, taskId, patch: { staleAt: when } }])
         },
         // "Ask for a fresh report": the card keeps its old text (it is evidence of
         // what was claimed), the Session is asked to submit again, and the card goes
@@ -6840,6 +6858,34 @@ const MEMORY_PAGE = 6
         }, AUTO_DISPATCH_MS)
         return () => clearInterval(timer)
       }, [autoOn, projects, selectedId])
+
+      // Watching Sessions is this page's job, and it must watch every card on the
+      // board - not just the open project's. When a round ends that began after the
+      // card's last report, the report is older than the work, and the card says so
+      // instead of letting a human judge text that has moved on. The mark only ever
+      // adds a timestamp: nothing on the card is rewritten.
+      const roundRunningRef = React.useRef({})
+      const roundStartRef = React.useRef({})
+      React.useEffect(() => {
+        const previous = roundRunningRef.current
+        const current = {}
+        for (const entry of projects) {
+          for (const task of entry.tasks) {
+            if (task.sessionId === '') continue
+            const summary = sessionSummaryOf(sessionsSnapshot, task.sessionId)
+            if (summary === null || summary === undefined) continue
+            const running = summary.running === true
+            current[task.id] = running
+            if (running && previous[task.id] !== true) roundStartRef.current[task.id] = Date.now()
+            const roundStartedAt = roundStartRef.current[task.id]
+            if (isReportOutdated(previous[task.id], running, task, roundStartedAt)) {
+              const actor = actionsRef.current
+              if (actor !== null) actor.markStale(entry.id, task.id, roundStartedAt)
+            }
+          }
+        }
+        roundRunningRef.current = current
+      }, [projects, sessionsSnapshot])
 
       return h('div', { className: 'dsh-board' },
         h('style', { key: 'styles' }, CSS),

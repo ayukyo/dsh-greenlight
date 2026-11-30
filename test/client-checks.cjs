@@ -1615,6 +1615,19 @@ const fakeCtx = {
     staleCase(true, true, submitted, 0, submitted + 5000) === false)
   check('a Session that was not running before has no round to end',
     staleCase(undefined, false, submitted, 0, submitted + 5000) === false)
+  // The panel reads the report time itself, and must apply the same fallback as the
+  // Host: an existing board has no `submittedAt` on any card, and without it the
+  // check above could never fire for a single one of them.
+  check('the panel derives the report time from the verdict of an old card',
+    testHelpers.normalizeTask({ id: 't', title: 'T', acceptance: { pass: false, reasons: [], warnings: [], at: 555 } }).submittedAt === 555)
+  check('the panel derives it from an acceptance when there is no verdict',
+    testHelpers.normalizeTask({ id: 't', title: 'T', acceptedAt: 666, evidence: '做完了' }).submittedAt === 666)
+  check('the panel derives it from a rewrite when the card only has evidence',
+    testHelpers.normalizeTask({ id: 't', title: 'T', evidence: '写过了', updatedAt: 777 }).submittedAt === 777)
+  check('a card that was never reported still has no report time',
+    testHelpers.normalizeTask({ id: 't', title: 'T', status: 'todo' }).submittedAt === 0)
+  check('an explicit stamp wins over the fallback',
+    testHelpers.normalizeTask({ id: 't', title: 'T', submittedAt: 888, acceptance: { pass: false, reasons: [], warnings: [], at: 555 } }).submittedAt === 888)
 
   // The dispatch prompt now asks for a second report, because a conversation goes on
   // after the first one (the "C" half of the fix).

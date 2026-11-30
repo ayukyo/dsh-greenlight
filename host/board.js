@@ -527,6 +527,32 @@ function deriveContextSentAt(raw) {
   return typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : 1
 }
 /**
+ * When the executor last reported this card.
+ *
+ * Cards reported before the field existed carry no stamp, and without one the
+ * "this report may be out of date" check could never fire for them - which is
+ * every card on an existing board. The report time is recoverable from what a
+ * report leaves behind: the Host evaluates every submission, so `acceptance.at`
+ * (and, for an accepted card, `acceptedAt`) is when it last looked at one. A card
+ * with evidence but no verdict keeps the time it was last touched.
+ * @param raw - candidate subtask.
+ * @returns the report time, or 0 when the card was never reported.
+ */
+function deriveSubmittedAt(raw) {
+  if (typeof raw.submittedAt === 'number' && Number.isFinite(raw.submittedAt) && raw.submittedAt > 0) {
+    return raw.submittedAt
+  }
+  const acceptance = raw.acceptance !== null && typeof raw.acceptance === 'object' && typeof raw.acceptance.at === 'number'
+    ? raw.acceptance.at
+    : 0
+  if (acceptance > 0) return acceptance
+  if (typeof raw.acceptedAt === 'number' && Number.isFinite(raw.acceptedAt) && raw.acceptedAt > 0) return raw.acceptedAt
+  const reported = typeof raw.evidence === 'string' && raw.evidence.trim() !== ''
+  if (!reported) return 0
+  return typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) && raw.updatedAt > 0 ? raw.updatedAt : 1
+}
+
+/**
  * Normalize one subtask.
  * @param raw - candidate subtask.
  * @returns a normalized subtask, or null when unusable.
@@ -606,11 +632,10 @@ function normalizeTask(raw) {
     // todo is taken as dispatched - otherwise every existing card would offer to
     // dispatch again and the "open the Session" action would disappear.
     contextSentAt: deriveContextSentAt(raw),
-    // When the executor last reported this card as finished (task.submit). 0 means
-    // it never did, which is why a card can sit in review with no submission.
-    submittedAt: typeof raw.submittedAt === 'number' && Number.isFinite(raw.submittedAt) && raw.submittedAt > 0
-      ? raw.submittedAt
-      : 0,
+    // When the executor last reported this card (task.submit). A card written before
+    // the field existed has its report time derived from the verdict attached to
+    // that report, so the "may be out of date" check works on an existing board too.
+    submittedAt: deriveSubmittedAt(raw),
     // Set when the bound Session finished another round *after* that report, so a
     // human reading the card knows the details may be older than the conversation.
     // The browser writes it (only the panel sees Sessions); a submit clears it.

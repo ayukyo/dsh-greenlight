@@ -925,6 +925,37 @@ test('next action and verification debt round-trip through a patch', () => {
   assert.equal(applyOp(board, { type: 'task.patch', projectId: 'p1', taskId: 't1', patch: { nextAction: 42 } }), 'invalid_field')
 })
 
+test('a report filed before the field existed still has a report time', () => {
+  // Every card on an existing board was submitted before `submittedAt` existed, so
+  // without this fallback the "may be out of date" check could never fire for any
+  // of them - which is exactly how the feature looked broken on a real board.
+  const board = normalizeBoard({
+    version: 12,
+    projects: [{
+      id: 'p1',
+      name: 'P',
+      tasks: [
+        { id: 't-verdict', title: '有验收判定', status: 'review', acceptance: { pass: false, reasons: ['还没验'], warnings: [], at: 555 } },
+        { id: 't-accepted', title: '通过过的', status: 'done', acceptedBy: 'human', acceptedAt: 666, evidence: '做完了' },
+        { id: 't-evidence', title: '只有完成说明', status: 'review', evidence: '写过了', updatedAt: 777 },
+        { id: 't-blank', title: '什么也没有', status: 'todo' },
+      ],
+    }],
+  })
+  const tasks = board.projects[0].tasks
+  assert.equal(tasks[0].submittedAt, 555, 'the verdict knows when the report was judged')
+  assert.equal(tasks[1].submittedAt, 666, 'an accepted card knows when it was accepted')
+  assert.equal(tasks[2].submittedAt, 777, 'a report with no verdict falls back to when it was written')
+  assert.equal(tasks[3].submittedAt, 0, 'a card that was never reported has no report time')
+
+  // An explicit stamp always wins over the fallback.
+  const stamped = normalizeBoard({
+    version: 12,
+    projects: [{ id: 'p2', name: 'P', tasks: [{ id: 't1', title: 'T', status: 'review', submittedAt: 888, acceptance: { pass: false, reasons: [], warnings: [], at: 555 } }] }],
+  })
+  assert.equal(stamped.projects[0].tasks[0].submittedAt, 888)
+})
+
 test('a submission is timestamped and a later round can mark the card out of date', () => {
   const board = boardWithOneTask()
   const task = board.projects[0].tasks[0]

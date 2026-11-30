@@ -108,8 +108,16 @@ POST http://127.0.0.1:9540/greenlight/ops
 - **客户端校验里的 `findElement` 找不到时返回 `null`**（不是 `undefined`）→ 新写的断言按 `=== null` 比较，否则「控件已经消失」会被判成失败。
   同理 `findIn(...)` 找不到时返回 `undefined`，拿它给 `childText()` 之前要判真值，别只判 `!== null`
 - **只有面板看得见 Sessions**：Host 没有会话概念，所以「会话在提交之后又跑过」这个判断只能由客户端做，
-  它写的是普通的 `task.patch {staleAt}`。代价是两处时间戳（Host 记的 `submittedAt`、面板记的本轮起点）
-  必须来自同一台机器的时钟——本机使用（link 安装、同一个面板）成立，跨机器不保证
+  它写的是普通的 `task.patch {staleAt}`。代价有两处：①两处时间戳（Host 记的 `submittedAt`、面板记的本轮
+  起点）必须来自同一台机器的时钟；②**只有看板页打开着的时候才能观测到 running→idle**——关掉面板期间结束的
+  那一轮不会补记（会话快照里没有「最后活动时间」这类字段可用，只能看跳变）。所以修这类问题时先确认面板当时
+  是开着的
+- **老卡片没有 `submittedAt`**：字段是后加的，已有看板上每张卡都是 0，判定第一条就过不去，看上去像「功能没用」。
+  所以 `deriveSubmittedAt`（Host 与客户端各一份，必须一致）从「这份报告的痕迹」反推：`acceptance.at` →
+  `acceptedAt` → 有完成说明时的 `updatedAt`，都没有才是 0。**改判定的前置条件时记得这两份兜底一起改**，
+  否则面板读到的仍是 0
+- **标记的观测放在页面级**（`GreenlightPage` 里那个 effect），不是某个项目的卡片列表里：卡片在别的项目里也要能
+  被标记。而「会话停了 → 移到待验收」仍留在选中项目的 effect 里（那是列操作，只对当前项目有意义）
 - **`isReportOutdated` 抽成纯函数**：假 React 的 effect 只在挂载时跑一次，跑不出真实的 running→idle 变化，
   所以「要不要打标记」的判定单独测（`__test` 里导出），effect 只负责把判定接到 `actions.markStale`
 - **假 Host 的种子要先 `normalizeBoard`**：`mount({ seedHost })` 把文档原样交给宿主层，而真实路由读盘时会规范化。手写的瘦种子常缺 `task.deliverables` 之类的字段：带子任务的复制会读取它并在宿主层抛错，客户端只看到网络失败、一直重试，断言永远等不到副本。种子先过一次 `hostBoard.normalizeBoard(...)`
