@@ -1139,16 +1139,6 @@ const MEMORY_PAGE = 6
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
 }
-.dsh-board__taskNotePreview {
-  height: 28px;
-  padding: 0 8px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: 6px;
-  background: var(--dsw-specific-input-major);
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-}
 .dsh-board__sessionRow {
   display: flex;
   flex-wrap: wrap;
@@ -1824,10 +1814,6 @@ const MEMORY_PAGE = 6
   font-size: 13.5px;
   font-weight: 500;
 }
-.dsh-board__taskNotePreview {
-  height: 30px;
-  border-radius: 7px;
-}
 .dsh-board__sessionRow {
   margin-top: 2px;
   padding-top: 9px;
@@ -2484,7 +2470,8 @@ const MEMORY_PAGE = 6
    the dispatch itself, plus the review decision when the card waits for one), one
    line of chips, a progress bar when there is one, and the control that opens the
    rest. Everything else - priority, dates, tags, the Session row, the check form,
-   the next step - waits unfolded. */
+   the next step - waits unfolded. The task description is not here at all: it only
+   exists in the field behind the details, never as a read-only block on the card. */
 .dsh-board__taskCompact {
   display: flex;
   flex-direction: column;
@@ -2557,17 +2544,6 @@ const MEMORY_PAGE = 6
 }
 .dsh-board__taskCompact .dsh-board__taskTop .dsh-board__delete {
   margin-left: 0;
-}
-.dsh-board__taskNotePreview {
-  margin: 0;
-  padding: 0 6px;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 11px;
-  line-height: 16px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 .dsh-board__chip--gone {
   /* Archived reads as a warning, not as a missing detail: DSH itself treats an
@@ -2837,35 +2813,6 @@ const MEMORY_PAGE = 6
       candidate = candidate.split(/\s*https?:\/\//)[0].trim()
       if (candidate.length > MAX_DERIVED_TITLE) candidate = candidate.slice(0, MAX_DERIVED_TITLE).trim()
       return candidate
-    }
-
-    /**
-     * The description to print under a folded card's title, or '' for nothing.
-     *
-     * A card is usually born from a paragraph: the title is its first sentence (or
-     * a hand-written name) and the description opens by repeating it. Printing that
-     * repeat under the title read as a second, uneditable copy of the name, so a
-     * description that opens with the name prints nothing at all - the whole text
-     * stays on the card, in the field behind the details, and in the dispatch
-     * prompt.
-     *
-     * The comparison is the fix, not the rule: it used to be a raw `startsWith`,
-     * so a card named "跑通流程" whose description said "「跑通流程」：先跑一遍失败用例"
-     * looked like new text and printed the name again, punctuation and all.
-     * @param title - the card's name.
-     * @param note - the card's description.
-     * @returns the description, or '' when it opens with the name it would repeat.
-     */
-    function notePreviewOf(title, note) {
-      const text = typeof note === 'string' ? note.trim() : ''
-      if (text === '') return ''
-      const name = typeof title === 'string' ? title.trim() : ''
-      if (name === '') return text
-      // Letters and digits only, so "先复现（再改）" and "先复现(再改)" agree.
-      const fold = value => value.replace(/[\s，。；、！？：,.;:!?()（）【】\[\]「」『』“”"'‘’…—－-]/g, '').toLowerCase()
-      const foldedName = fold(name)
-      if (foldedName === '' || !fold(text).startsWith(foldedName)) return text
-      return ''
     }
 
     /**
@@ -4575,9 +4522,6 @@ const MEMORY_PAGE = 6
 
       // A card with no progress and no running Session has nothing to draw.
       const showProgress = task.progress > 0 || task.status === 'running'
-      // The description to print under the title: '' when it would only repeat the
-      // name the folded card already shows.
-      const notePreview = notePreviewOf(task.title, task.note)
 
       /** @returns the control that opens (or folds) the details. */
       const detailsToggle = () => h('button', {
@@ -4763,13 +4707,10 @@ const MEMORY_PAGE = 6
         dispatchError === ''
           ? null
           : h('p', { className: 'dsh-board__error', role: 'alert' }, t('task.dispatchFailed') + '：' + dispatchError),
-        // The description shows only when it says something the name does not: a card
-        // made from a paragraph repeats that paragraph's first sentence in its
-        // title, and printing it again read as a second, uneditable copy of the
-        // name. The whole text stays on the card, behind the details.
-        notePreview === ''
-          ? null
-          : h('p', { className: 'dsh-board__taskNotePreview', title: task.note }, notePreview),
+        // The description does not print on a folded card: it was a second block of
+        // text under a title that already says what the card is about, and the user
+        // asked for it to go. It is still the card's data - edited in the field
+        // behind the details, carried by the dispatch prompt, and shown there.
         metadataChips.length === 0
           ? null
           : h('div', { className: 'dsh-board__chipRow' }, metadataChips),

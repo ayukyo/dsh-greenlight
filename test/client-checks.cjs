@@ -2911,12 +2911,12 @@ console.log('\n[46] a version-11 browser mirror migrates to the materials text')
   check('the folded card offers its details control again',
     childText(findIn(refoldedCard, isFoldedToggle)) === '详情' && findIn(refoldedCard, isFoldedToggle).props['aria-expanded'] === false)
 
-  console.log('\n[52b] a folded card never prints its title a second time')
-  // A card is usually born from a paragraph: the title is the first sentence and
-  // the description opens by repeating it. The folded card printed that repeat
-  // whenever the two texts differed by punctuation or spacing, which read as a
-  // second, uneditable copy of the name. The rule is unchanged (a description that
-  // opens with the name prints nothing); the comparison is what got fixed.
+  console.log('\n[52b] a folded card prints no description block at all')
+  // The description used to print under the title as a bordered box, which read as
+  // a second, uneditable copy of the card's text. Folded cards now show the state,
+  // the title, the action row, the chips and the progress bar - no description.
+  // The text is still the card's data: editable behind the details, and carried by
+  // the dispatch prompt.
   await mount({
     seedHost: hostBoard.normalizeBoard({
       version: 12,
@@ -2924,48 +2924,35 @@ console.log('\n[46] a version-11 browser mirror migrates to the materials text')
       updatedAt: new Date().toISOString(),
       projects: [{
         id: 'p-note',
-        name: '说明去重',
+        name: '说明不外露',
         materials: '',
         memory: [],
         trash: [],
         tasks: [
           { id: 'n-same', title: '同一句话', status: 'todo', note: '同一句话' },
           { id: 'n-extends', title: '先复现再改代码', status: 'todo', note: '先复现再改代码。记得留日志' },
-          { id: 'n-punct', title: '跑通流程', status: 'todo', note: '「跑通流程」：先跑一遍失败用例' },
-          { id: 'n-span', title: '分析TB单「必现」两字', status: 'todo', note: '分析TB单  「必现」两字 的日志，链接见下' },
-          { id: 'n-other', title: '另一件事', status: 'todo', note: '完全不同的说明' },
+          { id: 'n-other', title: '另一件事', status: 'todo', note: '完全不同的说明内容' },
           { id: 'n-empty', title: '没有说明', status: 'todo', note: '' },
         ],
       }],
     }),
   })
   await settle(400)
-  const previewOf = (title) => {
-    const card = cardOf(title)
-    if (card === null) return '(no card)'
-    const preview = findIn(card, element => element.props && element.props.className === 'dsh-board__taskNotePreview')
-    return preview === undefined ? '' : childText(preview)
-  }
-  check('a description that only repeats the name prints nothing',
-    previewOf('同一句话') === '', JSON.stringify(previewOf('同一句话')))
-  check('a description that repeats the name and goes on prints nothing either',
-    previewOf('先复现再改代码') === '', JSON.stringify(previewOf('先复现再改代码')))
-  // The case that was on screen: the name is wrapped in 「」 and followed by a
-  // colon, so a raw startsWith said "new text" and printed the name again.
-  check('punctuation between the name and the rest no longer prints it twice',
-    previewOf('跑通流程') === '', JSON.stringify(previewOf('跑通流程')))
-  check('a space inside the name does not make the repeat look new',
-    previewOf('分析TB单「必现」两字') === '', JSON.stringify(previewOf('分析TB单「必现」两字')))
-  check('a description that says something else prints in full',
-    previewOf('另一件事') === '完全不同的说明', JSON.stringify(previewOf('另一件事')))
-  check('a card with no description prints no preview',
-    previewOf('没有说明') === '', JSON.stringify(previewOf('没有说明')))
-  // Nothing is lost: the whole text is the card's data, edited behind the details
-  // and carried by the dispatch prompt.
-  openCard('先复现再改代码')
+  check('no card renders a description block',
+    byClassName('dsh-board__taskNotePreview').length === 0,
+    String(byClassName('dsh-board__taskNotePreview').length))
+  check('a folded card does not print its description text',
+    !textOf().includes('完全不同的说明内容') && !textOf().includes('记得留日志'),
+    textOf().slice(0, 400))
+  check('the cards are still on the board', cardOf('另一件事') !== null && cardOf('先复现再改代码') !== null)
+  check('a folded card offers no description field either',
+    byAria('任务说明（可选）') === null, textOf().slice(0, 300))
+  // Nothing is lost: the description is still the card's data, edited behind the
+  // details (and the dispatch prompt carries it - see the prompt assertions).
+  openCard('另一件事')
   const noteField = byAria('任务说明（可选）')
-  check('the whole description is still stored and editable',
-    noteField !== null && noteField.props.value === '先复现再改代码。记得留日志',
+  check('the description is still stored and editable behind the details',
+    noteField !== null && noteField.props.value === '完全不同的说明内容',
     noteField === null ? 'no field' : JSON.stringify(noteField.props.value))
 
   console.log('\n[53] a card in review keeps its decision on the folded card')
