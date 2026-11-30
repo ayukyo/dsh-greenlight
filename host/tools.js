@@ -316,7 +316,14 @@ export function createBoardTools(store, options) {
                 name: { type: 'string' },
                 percent: { type: 'number' },
                 tone: { type: 'string' },
+                // The acceptance settings travel with the project: an agent that
+                // reads a project needs to know what will be required of its work.
+                acceptanceMode: { type: 'string', enum: ['auto', 'human'] },
+                acceptanceRules: { type: 'object', additionalProperties: true },
+                rootDir: { type: 'string' },
                 materials: { type: 'string' },
+                // Declared as an object and left out when the project has no draft,
+                // so the declared shape stays exactly what is returned.
                 plan: { type: 'object', additionalProperties: true },
                 tasks: { type: 'array', items: { type: 'object', additionalProperties: true } },
                 memory: { type: 'array', items: { type: 'object', additionalProperties: true } },
@@ -371,22 +378,24 @@ export function createBoardTools(store, options) {
           taskId: entry.taskId,
           createdAt: entry.createdAt,
         }))
-        return {
-          project: {
-            id: project.id,
-            name: project.name,
-            percent: projectPercent(project),
-            tone: projectTone(project),
-            acceptanceMode: project.acceptanceMode,
-            acceptanceRules: project.acceptanceRules,
-            rootDir: project.rootDir,
-            materials: project.materials,
-            plan: project.plan,
-            tasks,
-            memory,
-            truncated: project.tasks.length > DETAIL_TASK_LIMIT || project.memory.length > DETAIL_MEMORY_LIMIT,
-          },
+        const result = {
+          id: project.id,
+          name: project.name,
+          percent: projectPercent(project),
+          tone: projectTone(project),
+          acceptanceMode: project.acceptanceMode,
+          acceptanceRules: project.acceptanceRules,
+          rootDir: project.rootDir,
+          materials: project.materials,
+          tasks,
+          memory,
+          truncated: project.tasks.length > DETAIL_TASK_LIMIT || project.memory.length > DETAIL_MEMORY_LIMIT,
         }
+        // No draft means no `plan` key at all. The declared schema says plan is an
+        // object, and a project with no draft has nothing to report - returning
+        // null there failed the schema check the Host runs on every tool result.
+        if (project.plan !== null && project.plan !== undefined) result.plan = project.plan
+        return { project: result }
       },
     },
     {
@@ -833,7 +842,9 @@ export function createBoardTools(store, options) {
             requireDeliverables: { type: 'boolean' },
             verifyDeliverables: { type: 'boolean' },
             requireSession: { type: 'boolean' },
+            requireVerifiedClaim: { type: 'boolean' },
             blockOnDebt: { type: 'boolean' },
+            requiredLayers: { type: 'array', items: { type: 'string' } },
             rootDir: { type: 'string' },
           },
         },
@@ -844,7 +855,9 @@ export function createBoardTools(store, options) {
             + '\n需要交付物：' + (value.requireDeliverables ? '是' : '否')
             + '\n校验交付物文件：' + (value.verifyDeliverables ? '是' : '否')
             + '\n需要绑定会话：' + (value.requireSession ? '是' : '否')
+            + '\n需要至少一条验证项：' + (value.requireVerifiedClaim ? '是' : '否')
             + '\n有未验证事项就转人工：' + (value.blockOnDebt ? '是' : '否')
+            + '\n必须覆盖的层级：' + (value.requiredLayers.length === 0 ? '（不限）' : value.requiredLayers.join('、'))
             + '\n项目根目录：' + (value.rootDir === '' ? '（未设置）' : value.rootDir),
         }],
       },
