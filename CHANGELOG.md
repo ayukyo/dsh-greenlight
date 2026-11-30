@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented here.
 
+## 0.4.21
+
+**两个工具不再被自己的返回值卡住；截图换成现在的样子**
+
+Host 在把结果交给模型之前，会拿每个工具的 `output.schema` 校验一遍。于是「声明比实际更严」不是显示问题：
+调用会直接失败。有两个工具一直这样——读项目、读写验收设置——agent 收到的是一句 `invalid output`，
+而写入其实已经落地了，最难查的那种。
+
+- **`greenlight_project`**：补声明了它本来就返回的 `acceptanceMode` / `acceptanceRules` / `rootDir`；
+  没有拆解草案时不再返回 `plan: null`（改成不返回 `plan` 键），schema 里 `plan` 依然是对象
+- **`greenlight_acceptance`**：输出 schema 与渲染都补上 `requireVerifiedClaim` / `requiredLayers`，
+  读设置时多两行「需要至少一条验证项」「必须覆盖的层级」
+- **新增宿主测试 `host/test/tool-schema.test.js`**：跑全部 16 个工具，用一个最小的 JSON Schema 校验器
+  （type / required / properties / additionalProperties / items / enum）逐个校验返回值并跑一次 render。
+  把两处修复分别回退，这条测试都会失败——不是空测
+- **文档截图重拍**：`docs/board.png`、`docs/columns.png` 还是 0.4.19 之前的画面（实心黑按钮、
+  已经删掉的说明块、折叠卡上还没有动作行）。这次用临时合成项目「示例：文档站迁移」重拍，
+  收起项目栏后再截、裁掉 DSH 左侧会话栏，拍完删掉合成项目，真实看板数据没有动；
+  README 的图片说明也改成画面上实际存在的东西
+
 ## 0.4.20
 
 **折叠卡上就能干活；改标题不再每敲一下就存**
